@@ -102,6 +102,7 @@ function setupScheduleTabs() {
   let deleting;
   let deleteButton;
   let activationTimer;
+  let draggedTab;
 
   function persist() {
     try {
@@ -130,6 +131,22 @@ function setupScheduleTabs() {
     navigate(tab);
     return true;
   }
+  function moveTab(tab, destination, restoreFocus = false) {
+    const previousTabs = tabsState.tabs;
+    const source = previousTabs.indexOf(tab);
+    if (source < 0 || destination < 0 || destination >= previousTabs.length || source === destination) return;
+    const reordered = previousTabs.slice();
+    reordered.splice(source, 1);
+    reordered.splice(destination, 0, tab);
+    tabsState.tabs = reordered;
+    if (!persist()) {
+      tabsState.tabs = previousTabs;
+      return;
+    }
+    renderTabs();
+    if (restoreFocus) list.children[destination].querySelector('.schedule-tab-name').focus();
+    status.textContent = tab.name+' movida para a posição '+(destination+1)+'.';
+  }
   function renderTabs() {
     list.replaceChildren(...tabsState.tabs.map(tab => {
       const item = document.createElement('div');
@@ -139,7 +156,35 @@ function setupScheduleTabs() {
       label.type = close.type = 'button';
       label.className = 'schedule-tab-name';
       label.textContent = tab.name;
-      label.title = tab.name+' · Clique duas vezes para renomear';
+      label.title = tab.name+' · Arraste ou use Alt + ←/→ para mover · Clique duas vezes para renomear';
+      label.draggable = true;
+      label.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight');
+      label.ondragstart = event => {
+        clearTimeout(activationTimer);
+        draggedTab = tab;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain',tab.name);
+      };
+      label.ondragend = () => {
+        draggedTab = undefined;
+        list.querySelector('.is-drop-target')?.classList.remove('is-drop-target');
+      };
+      item.ondragover = event => {
+        if (!draggedTab || draggedTab === tab) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        item.classList.add('is-drop-target');
+      };
+      item.ondragleave = event => {
+        if (!item.contains(event.relatedTarget)) item.classList.remove('is-drop-target');
+      };
+      item.ondrop = event => {
+        if (!draggedTab || draggedTab === tab) return;
+        event.preventDefault();
+        item.classList.remove('is-drop-target');
+        moveTab(draggedTab,tabsState.tabs.indexOf(tab));
+        draggedTab = undefined;
+      };
       close.className = 'schedule-tab-close';
       close.textContent = '×';
       close.setAttribute('aria-label','Excluir aba '+tab.name);
@@ -156,6 +201,12 @@ function setupScheduleTabs() {
       };
       label.ondblclick = () => openEditor(tab);
       label.onkeydown = event => {
+        if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+          event.preventDefault();
+          clearTimeout(activationTimer);
+          moveTab(tab,tabsState.tabs.indexOf(tab)+(event.key === 'ArrowLeft' ? -1 : 1),true);
+          return;
+        }
         if (event.key !== 'F2') return;
         event.preventDefault();
         openEditor(tab);
@@ -2334,7 +2385,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=pdf-reduced-shifts');
+    const worker = new Worker('schedule.js?v=reorder-tabs');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();

@@ -82,6 +82,8 @@ aside input[type="file"]{display:block}
 .schedule-tab .schedule-tab-name,.schedule-tab .schedule-tab-close{border:0;background:transparent}
 .schedule-tab .schedule-tab-name[aria-current="page"]{background:transparent;color:#104632}
 .schedule-tab .schedule-tab-name{flex:1 1 auto;min-width:0;max-width:100%;text-align:left;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;padding:7px 6px 7px 11px}
+.schedule-tab .schedule-tab-name[draggable="true"]{cursor:grab}
+.schedule-tab.is-drop-target{outline:2px solid #146047;outline-offset:-2px}
 .schedule-tab .schedule-tab-close{flex:0 0 29px;width:29px;height:29px;margin-right:3px;padding:0;line-height:1;font-size:1.14rem}
 .schedule-tab .schedule-tab-close:hover{background:#d9e4dc;color:#9f2424}
 .schedule-tab-add{width:34px;height:34px;padding:0;line-height:1;font-size:1.25rem}
@@ -231,4 +233,4 @@ tbody+tbody .scale-role-group>*{border-top:8px solid #fff}
 </section></section></main>
 <footer class="scale-default-actions"><div class="scale-footer-buttons"><button id="back-to-top" type="button" aria-label="Voltar ao topo" title="Voltar ao topo"><span aria-hidden="true">↑</span></button><button type="button" id="save-default-parameters">Salvar parâmetros como padrão</button></div><p id="default-parameters-status" class="small" role="status"></p></footer>
 <div id="team-removal-notices"></div>
-<script src="schedule.js?v=pdf-reduced-shifts"></script></body></html>
+<script src="schedule.js?v=reorder-tabs"></script></body></html>
