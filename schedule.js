@@ -2334,7 +2334,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=cash-relief-reduced');
+    const worker = new Worker('schedule.js?v=pdf-reduced-shifts');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -4757,9 +4757,12 @@ function scheduleDayDescription(schedule,person,day,includeRole = false) {
     const shift = schedule.dailyShifts.get(day.date)?.get(person) ?? person.shift;
     const coverage = coverageFor(schedule,person,day.date);
     const roleWorked = coverage?.role ?? person.role;
-    const label = roleWorked===pharmacistRole ? pharmacistRole : shift;
+    const hideShiftLabel = reducedClerkHours(effectiveBusinessHours(cycleDay(day.date)%7,day.date)) ||
+      staggeredLunchDay(day.date);
+    const label = roleWorked===pharmacistRole ? pharmacistRole : hideShiftLabel ? '' : shift;
     const rolePrefix = includeRole && person.role!==label ? person.role+' · ' : '';
-    description = rolePrefix+label+'  |  '+(shiftHoursLabel(shift,day.date,roleWorked,schedule,person) || 'Horário não cadastrado');
+    description = rolePrefix+(label ? label+'  |  ' : '')+
+      (shiftHoursLabel(shift,day.date,roleWorked,schedule,person) || 'Horário não cadastrado');
     if (schedule.holidays.has(day.iso)) description += ' (Plantão de feriado)';
     const adjustment = shiftAdjustmentNote(shiftDayTiming(shift,day.date,roleWorked,schedule,person));
     if (adjustment) description += ' · '+adjustment;
