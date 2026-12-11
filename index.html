@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PLANEJAMENTO DE ESCALAS</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f3;color:#172b26;font:16px system-ui,sans-serif}header{background:#0B9636;color:#fff;padding:32px max(24px,calc((100% - 1320px)/2))}h1{margin:0;font-size:2.3rem;letter-spacing:-.04em}header p{margin:.4rem 0 0;color:#cde5dc}main{max-width:1368px;margin:auto;padding:24px;display:grid;gap:20px;grid-template-columns:minmax(300px,340px) minmax(0,1fr);align-items:start}section{background:#fff;border:1px solid #dce5df;border-radius:16px;padding:20px}h2{font-size:1.18rem;margin:0 0 14px}label{display:block;font-size:.9rem;font-weight:650;margin:12px 0 6px}input,select,button{font:inherit;border:1px solid #b9cac2;border-radius:8px;padding:8px;color:inherit;background:white}input,select{width:100%;min-width:0}button{cursor:pointer;font-weight:650}button:hover{background:#e6f3ec}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #288667;outline-offset:2px}.primary{background:#146047;color:white;border-color:#146047;width:100%;margin-top:14px}.primary:hover{background:#0d4936}.person{display:grid;grid-template-columns:minmax(0,1fr) 85px 32px;gap:4px;margin:6px 0}.person input,.person select,.person button{font-size:.84rem;padding:6px 4px}.tools{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.small{font-size:.88rem;color:#405a50}.grid{overflow-x:auto;border:1px solid #dce5df;border-radius:9px}table{border-collapse:separate;border-spacing:0;width:100%;white-space:nowrap}th,td{text-align:center;padding:clamp(3px,.65vh,8px) 10px;border-bottom:1px solid #e5ece8;font-size:.88rem}thead th{position:sticky;top:0;background:#e9f2ed;z-index:2}tr>:first-child{position:sticky;left:0;background:#fff;text-align:left;z-index:1}thead tr>:first-child{z-index:3;background:#e9f2ed}.off{background:#d9f2e5;color:#10553c;font-weight:750}.sun{color:#87540c;background:#fff0d7}.role{display:block;font-size:.75rem;color:#405a50}.summary{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.summary span{background:#edf5f0;padding:6px 10px;border-radius:8px;font-size:.9rem}#error{color:#a32323}caption{text-align:left;padding:8px}button:disabled{opacity:.5;cursor:default}@media(max-width:750px){main{grid-template-columns:1fr;padding:12px}header{padding:20px}}@media print{header,aside,.tools,#status,.scale-default-actions{display:none}main{display:block;padding:0}section{border:0;padding:0}.grid{overflow:visible;max-height:none;border:none}thead th,tr>:first-child{position:static}th,td{padding:2px;font-size:8px}table{white-space:normal}@page{size:landscape}}
+.holiday{background:#fee2e2;color:#991b1b}.holiday-list{padding-left:22px;margin:8px 0}.holiday-list button{margin:3px 0 3px 8px;padding:3px 8px}.holiday-input{display:flex;gap:6px}.holiday-input button{flex:none}.comp{background:#e9ddfa;color:#472575;font-weight:750}.comp small{display:block;font-weight:600}.person{grid-template-columns:repeat(2,minmax(0,1fr)) 32px}.person input{grid-column:1/3}.person button{grid-column:3;grid-row:1}.shift-group,.shift-group>th:first-child{background:#cce5d8;color:#163d31}.shift-group>th:first-child{border-top:2px solid #7cae98;white-space:normal}.shift-group>td{border-top:2px solid #7cae98;padding:0}.person{grid-template-columns:repeat(2,minmax(0,1fr)) 32px 32px}.person .drag-handle{grid-column:3;grid-row:1;cursor:grab}.person .remove-person{grid-column:4;grid-row:1}.shift-count th,.shift-count td{background:#edf5f0;font-weight:650}.person .required-off{grid-column:1/-1;padding:4px 6px 8px;border-bottom:1px solid #dce5df;font-size:.85rem}.required-off summary{cursor:pointer;font-weight:650}.required-off label{margin-top:6px}.required-off .holiday-list{margin:4px 0}.required-off .holiday-list button{grid-column:auto;grid-row:auto}.required-off .small{margin:4px 0}.mandatory{background:#dbeafe;color:#17427c;font-weight:750}.person .sunday-option{grid-column:1/-1;display:flex;align-items:flex-start;gap:6px;margin:4px 0;font-size:.84rem}.sunday-option input{width:auto;margin:3px 0 0}
+.person{display:block;margin:10px 0;padding:10px;border:1px solid #a8c5b6;border-left:4px solid #43856d;border-radius:10px;background:#f6faf8}
+.person-header{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;align-items:center}
+.person-title{font-size:.88rem;font-weight:700;overflow-wrap:anywhere}
+.person button{padding:6px}
+.person-header .drag-handle,.person-settings .remove-person{grid-column:auto;grid-row:auto}
+.person-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid #c9dcd2}
+.person-settings[hidden]{display:none}
+.person-settings .required-off{border:0;padding:0}
+.required-off-title{font-weight:650;margin:0}
+.person-settings .remove-person{grid-column:1/-1;justify-self:start;color:#a32323}
+.person{position:relative}.person.insert-before::before,.person.insert-after::after{content:"";position:absolute;left:0;right:0;height:3px;border-radius:3px;background:#137553;pointer-events:none}.person.insert-before::before{top:-8px}.person.insert-after::after{bottom:-8px}.shift-hours-panel{margin-top:8px;padding:10px;border:1px solid #b9cac2;border-radius:8px}.time-pair{display:grid;grid-template-columns:1fr 1fr;gap:6px}.time-pair[hidden]{display:none}.time-pair input{padding:6px 2px}.shift-hours-panel button{margin-top:10px}.shift-time-label{display:block;margin-top:4px;font-weight:500;font-size:.83em}.shift-hours-panel p{margin-bottom:0}.business-hours-toggle{display:block;margin:8px 0 0}.business-day{border:0;border-bottom:1px solid #dce5df;margin:0 0 10px;padding:4px 0 10px;min-width:0}.business-day legend{font-size:.9rem;font-weight:650}.business-day .closed-day{display:flex;align-items:center;gap:6px;margin:4px 0}.closed-day input{width:auto;margin:0}.business-day .time-pair label{margin-top:4px}.weekend-shift{background:#fff;color:#244864}.weekend-shift small{display:block;font-weight:650}.weekend-shift .weekend-time{font-weight:400}thead .saturday{background:#dbeafe;color:#17427c}thead .saturday.holiday{background:#fee2e2;color:#991b1b;box-shadow:inset 0 4px #2563eb}tfoot .shift-count-start>*{border-top:2px solid #9ebdad}tfoot .shift-count-total>*{background:#dcece4}tfoot th{white-space:normal}
+thead .sunday{background:#fff0b3;color:#624500}
+td.day-sunday{--day-color:#fff4bf}
+td.day-saturday{--day-color:#dbeafe}
+td.day-holiday{--day-color:#fee2e2}
+td.day-holiday,td.day-sunday,td.day-saturday{background:var(--day-color)}
+td.off[class*="day-"]{background:color-mix(in srgb,var(--day-color) 72%,#8fceaa)}
+td.mandatory[class*="day-"]{background:color-mix(in srgb,var(--day-color) 72%,#91bcf6)}
+td.comp[class*="day-"]{background:color-mix(in srgb,var(--day-color) 72%,#caacf3)}
+@media print{.grid table{print-color-adjust:exact}}
+.team-group{margin:14px 0}.team-group h3{font-size:.9rem;margin:0;padding:6px 9px;border-radius:6px;background:#dcece4;color:#163d31}.team-group .person:last-child{margin-bottom:0}.person-identity{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0}.person-shift{border-radius:6px;background:#e1efe8;color:#23503f;padding:2px 5px;font-size:.75rem;line-height:1.3}.person-header .configure-person{width:32px;height:32px;padding:0;display:grid;place-items:center;font-size:1.1rem;line-height:1}.configure-person[aria-expanded="true"]{background:#dcece4;border-color:#6b9c87}.relief-settings{grid-column:1/-1}.relief-settings>label{margin:5px 0}.coverage-tag{display:block;font-size:.82em;color:#3c236a;font-weight:750}.vacation-settings{grid-column:1/-1;min-width:0;border:1px solid #c9dcd2;border-radius:8px;padding:4px 8px 8px;margin:0}.vacation-settings legend{font-size:.85rem;font-weight:650}.vacation-settings label{margin:3px 0}.vacation{background:#e8ddfa;color:#4a2875;font-weight:750}td.vacation[class*="day-"]{background:color-mix(in srgb,var(--day-color) 65%,#ccafef)}.no-off-settings{border:1px solid #b9cac2;border-radius:8px;padding:8px;margin:10px 0;min-width:0}.no-off-settings legend{font-size:.9rem;font-weight:650}.no-off-settings>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.no-off-settings label{display:flex;align-items:center;gap:5px;margin:0;font-size:.82rem}.no-off-settings input{width:auto;margin:0}
+main>aside,main>section,aside section,.person,.person-settings,.person-settings>*{min-width:0}
+aside section, .person-settings{overflow-wrap:anywhere}
+aside input,aside select,aside button{max-width:100%;min-width:0}
+aside input[type="file"]{display:block}
+.holiday-input{flex-wrap:wrap}
+.holiday-input input{flex:1 1 9rem}
+.holiday-input button{flex:0 1 auto}
+.time-pair{grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr))}
+.time-pair>label{min-width:0}
+.person-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.person-settings .person-setting-group{min-width:0;margin:0;padding:10px;border:1px solid #c9dcd2;border-radius:8px;background:#fff}
+.person-setting-group legend,.person-setting-group .required-off-title{font-size:.88rem;font-weight:700;color:#244638}
+.person-setting-group>label{margin:6px 0}
+.person-setting-group select,.person-setting-group input:not([type="checkbox"]){width:100%}
+.person-settings .person-setting-group button{grid-column:auto;grid-row:auto}
+.person-profile-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr));gap:6px}
+.person-profile-fields label{min-width:0;margin:4px 0}
+.person-profile .person-name-field{grid-column:1/-1}
+.person-profile .remove-person{margin-top:8px}
+.person-settings .holiday-list{padding-left:18px}
+.person-settings .holiday-list button{margin-left:4px}
+@media(max-width:360px){aside section,.person{padding:10px}.person-header{gap:5px}.person-settings .person-setting-group{padding:7px}}
+
+.scale-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-bottom:22px}
+.scale-setting{min-width:0;margin:0;padding:9px 11px 11px;border:1px solid #baccbf;border-radius:10px;background:#f6faf8}
+.scale-setting>legend{padding:0 5px;font-size:.91rem;font-weight:750;color:#183f33}
+.scale-setting label{margin:7px 0 4px}
+.scale-setting p.small{margin:7px 0}
+.scale-setting input[type=date],.scale-setting input[type=time]{padding:6px 3px}
+.scale-setting .holiday-list:empty,.scale-default-actions p:empty{display:none}
+.scale-setting .no-off-settings{margin-bottom:0}
+.scale-setting .shift-hours-panel{background:#fff}
+.scale-hours>button{width:100%}
+.scale-default-actions{max-width:1368px;margin:auto;padding:4px 24px 28px}.scale-default-actions button{max-width:100%}.scale-default-actions p{margin-bottom:0}.scale-default-actions{border-top:1px solid #dce5df;padding-top:16px}
+.scale-default-actions button{background:#e1efe8;border-color:#7cae98}
+.scale-default-actions button:hover{background:#cce5d8}
+.adjusted-hours-note{display:block;max-width:200px;margin:2px auto 0;white-space:normal;color:#934118;font-size:.78em}
+.schedule-tabs{max-width:1368px;margin:0 auto;padding:14px 24px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:start}
+.schedule-tab-list,.schedule-tab-actions,.schedule-tab-editor{display:flex;flex-wrap:wrap;gap:6px}
+.schedule-tab-list{min-width:0;max-width:100%}
+.schedule-tab-list button{max-width:100%;overflow-wrap:anywhere}
+.schedule-tab-list button[aria-current="page"]{background:#146047;color:#fff;border-color:#146047}
+.schedule-tab-actions button{font-size:.88rem}
+.schedule-tab-editor{flex-basis:100%;align-items:center}
+.schedule-tab-editor[hidden],.schedule-tabs p:empty{display:none}
+.schedule-tab-editor label{margin:0}
+.schedule-tab-editor input{width:min(100%,250px)}
+.schedule-tabs p{flex-basis:100%;margin:0}
+@media(max-width:750px){.schedule-tabs{padding:12px 12px 0}}
+@media print{.schedule-tabs{display:none}}
+
+.schedule-tabs{gap:6px;align-items:center}
+.schedule-tab-list{gap:4px}
+.schedule-tab{display:flex;align-items:center;min-width:0;max-width:min(100%,240px);background:#e7efe9;border:1px solid #c1d3c7;border-radius:10px 10px 5px 5px}
+.schedule-tab.is-active{background:#d5e9de;border-color:#7da58e;box-shadow:inset 0 -3px #146047}
+.schedule-tab .schedule-tab-name,.schedule-tab .schedule-tab-close{border:0;background:transparent}
+.schedule-tab .schedule-tab-name[aria-current="page"]{background:transparent;color:#104632}
+.schedule-tab .schedule-tab-name{flex:1 1 auto;min-width:0;max-width:100%;text-align:left;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;padding:7px 6px 7px 11px}
+.schedule-tab .schedule-tab-close{flex:0 0 29px;width:29px;height:29px;margin-right:3px;padding:0;line-height:1;font-size:1.14rem}
+.schedule-tab .schedule-tab-close:hover{background:#d9e4dc;color:#9f2424}
+.schedule-tab-add{width:34px;height:34px;padding:0;line-height:1;font-size:1.25rem}
+#delete-schedule-dialog{width:min(440px,calc(100% - 32px));border:1px solid #b9cac2;border-radius:12px;padding:20px;color:#172b26}
+#delete-schedule-dialog::backdrop{background:#102b24a0}
+#delete-schedule-message{overflow-wrap:anywhere}
+.dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+#confirm-delete-schedule{background:#9f2929;border-color:#9f2929;color:white}
+.app-brand h1{font-size:clamp(1.45rem,3.2vw,2.3rem);overflow-wrap:anywhere}.app-brand{display:flex;align-items:center;flex-wrap:wrap;gap:12px 22px}.app-brand-logo{position:relative;display:block;width:clamp(145px,22vw,200px);aspect-ratio:3.7;overflow:hidden}.app-brand-logo img{position:absolute;width:100%;height:auto;left:0;top:50%;transform:translateY(-50%)}.cash-coverage-option{display:flex;align-items:flex-start;gap:8px;padding:9px;border:1px solid #d3bf9b;border-radius:8px;background:#fff6e7}.cash-coverage-option[hidden]{display:none}.cash-coverage-option input{width:auto;margin-top:3px}.holiday-open-option{display:flex;align-items:center;gap:6px;font-size:.82rem}.holiday-open-option input{width:auto;margin:0}.holiday-day-off{background:#f7cdcd;color:#862626;font-weight:750}.weekend-shift .weekend-time{white-space:normal;min-width:94px;max-width:180px;margin:auto}thead .ordinary-day{background:#fff}tr:not(.scale-role-group)>td.ordinary-day:not(.off):not(.mandatory):not(.comp):not(.vacation):not(.holiday-day-off){background:#fff}tfoot .coverage-alert th{color:#991b1b}tfoot td.coverage-shortage{background:#fee2e2!important;color:#991b1b;font-weight:750;white-space:normal}
+#pdf-preview-dialog{box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(500px,calc(100% - 24px));max-height:calc(100dvh - 24px);border:1px solid #b9cac2;border-radius:12px;padding:14px;color:#172b26}
+#pdf-preview-dialog:has(.pdf-preview-frame:not([hidden])){width:min(780px,calc(100% - 24px))}
+#pdf-preview-dialog::backdrop{background:#102b24a0}
+.pdf-preview-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.pdf-preview-heading h2{margin:0;font-size:1.1rem}
+.pdf-preview-frame{display:block;width:100%;height:min(60dvh,650px);border:1px solid #b9cac2;border-radius:6px;background:#f2f5f3}
+.pdf-preview-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+.pdf-preview-actions a{color:#105f46}
+.schedule-location{max-width:1368px;margin:auto;padding:10px 24px 0}.city-combobox{position:relative;max-width:320px}.city-combobox input{width:100%;padding-right:26px}.city-combobox::after{content:"▾";position:absolute;right:10px;top:50%;transform:translateY(-50%);pointer-events:none;color:#23503f}.city-combobox ul{position:absolute;z-index:20;inset:100% 0 auto;max-height:240px;overflow:auto;margin:4px 0 0;padding:4px 0;list-style:none;background:#fff;border:1px solid #b9cac2;border-radius:8px;box-shadow:0 6px 18px #172b2626}.city-combobox li{padding:7px 10px;cursor:pointer}.city-combobox li:hover,.city-combobox li[aria-selected="true"]{background:#dcece4}.schedule-location p{margin:4px 0 0}.schedule-location p:empty{display:none}.holiday-calendar-links{display:flex;flex-wrap:wrap;gap:4px 10px}@media(max-width:750px){.schedule-location{padding-inline:12px}}@media print{.schedule-location{display:none}}
+.holiday-suggestion-group{margin:8px 0;padding-top:7px;border-top:1px solid #d9e7df}.holiday-suggestion-group h3{font-size:.9rem;margin:0 0 4px}.holiday-suggestion-group p{margin:0}
+tbody+tbody .scale-role-group>*{border-top:8px solid #fff}
+.scale-role-group>*{height:36px;border-bottom:2px solid #28694f}
+.scale-role-group>th:first-child{background:#205b45;color:#fff;font-weight:750;font-size:.96rem;padding:7px 12px}
+.scale-role-group>td.ordinary-day{background:#d1e5d9}
+.scale-shift-group>th:first-child{background:#e4f1e9;padding-left:18px;font-size:.84rem}
+.scale-shift-group>*{font-size:.88rem}
+#schedule-loading{width:min(360px,calc(100% - 32px));inset:0;margin:auto;padding:24px;border:1px solid #b9cac2;border-radius:12px;text-align:center;color:#172b26}
+#schedule-loading::backdrop{background:#102b2480}
+#schedule-loading h2{margin:12px 0;font-size:1.12rem}
+.schedule-spinner{display:block;width:30px;height:30px;margin:auto;border:3px solid #d8e8df;border-top-color:#0B9636;border-radius:50%;animation:schedule-spin .8s linear infinite;will-change:transform}
+@keyframes schedule-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.schedule-spinner{animation:none}}
+.clerk-recommendations{min-width:0;margin:12px 0 0;padding:8px;border:1px solid #b9cac2;border-radius:8px}.clerk-recommendations select{width:100%}.clerk-recommendations .small{margin:6px 0 0}
+.comp-alert{background:#fff4d8;color:#513a12;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:.9rem}.comp-alert summary{font-weight:650;cursor:pointer}.comp-alert ul{margin:6px 0;padding-left:1.4rem}.comp-alert-error{background:#fee2e2;color:#991b1b}
+.scale-footer-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:8px}#back-to-top{display:grid;place-items:center;width:40px;height:40px;padding:0;border-radius:4px;font-size:1.4rem;line-height:1}
+#hourly-coverage{margin-top:20px;padding:clamp(12px,2.2vw,22px);background:#f7faf8;border:1px solid #dce9e1;border-radius:16px}
+.coverage-header{display:flex;align-items:end;justify-content:space-between;flex-wrap:wrap;gap:10px 16px}
+.coverage-header h3{margin:0;font-size:1.17rem}.coverage-header label{display:grid;gap:4px;margin:0;font-size:.8rem;font-weight:650}
+#coverage-date{width:auto;max-width:100%;min-height:36px}#coverage-note:empty{display:none}
+#coverage-chart{min-width:0;max-width:100%;margin:12px 0 0;border:1px solid #dce9e1;border-radius:10px;background:#fff;container-type:inline-size}
+#coverage-chart table{table-layout:fixed;min-width:0;width:100%;border-spacing:0}
+#coverage-chart th,#coverage-chart td{position:static;text-align:center;min-width:0;padding:9px 5px;border-color:#e0ebe4;font-variant-numeric:tabular-nums}
+#coverage-chart thead th{background:#edf4ef;color:var(--series);font-size:.82rem;line-height:1.2;white-space:normal;overflow-wrap:anywhere}
+#coverage-chart tr>:first-child{width:clamp(50px,17%,115px)}
+#coverage-chart tbody th{background:#fff;color:#214137;font-size:.88rem}
+#coverage-chart tbody th small{display:block;color:#4b665a;font-weight:450;margin-top:3px;font-size:.76rem}
+#coverage-chart tbody td{font-size:1.15rem;font-weight:750;color:var(--series);background:#f7faf8}
+#coverage-chart{--series:#14694d}
+#coverage-chart [data-role="Caixa"]{--series:#245f9e}
+#coverage-chart [data-role="WhatsApp"]{--series:#166b7c}
+#coverage-chart [data-role="Entregador"]{--series:#704597}
+#coverage-chart [data-role="Farmacêutico(a)"]{--series:#805018}
+#coverage-chart td.coverage-zero{background:#fbe4df;color:#912d21}
+#coverage-legend{margin:6px 0 0;font-size:.76rem;color:#613d36}
+#coverage-legend::before{content:"";display:inline-block;width:12px;height:9px;border-radius:2px;background:#fbe4df;border:1px solid #cf8f84;margin-right:6px;vertical-align:middle}
+@container (max-width:440px){
+  #coverage-chart th,#coverage-chart td{padding:7px 2px}
+  #coverage-chart thead th{font-size:.75rem}
+  #coverage-chart tbody th{font-size:.78rem}
+  #coverage-chart tbody th small{font-size:.68rem}
+  #coverage-chart tbody td{font-size:1rem}
+}
+
+#team-removal-notices{position:fixed;z-index:20;inset:auto 12px max(12px,env(safe-area-inset-bottom));display:grid;justify-items:center;gap:6px;pointer-events:none}
+.team-removal-notice{display:flex;align-items:center;gap:12px;max-width:100%;padding:8px 12px;border-radius:8px;background:#153e31;color:#fff;box-shadow:0 4px 18px #0003;pointer-events:auto}
+.team-removal-notice span{overflow-wrap:anywhere}
+.team-removal-notice button{flex:none;background:#eef8f2;color:#143d2e;border-color:#b8e4c7;font-weight:700}
+.team-removal-notice button:hover{background:#d8f3e2;border-color:#d8f3e2}
+.team-removal-notice button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.person-settings .required-off .time-pair{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.person-settings .required-off .time-pair>label{display:flex;flex-direction:column;min-width:0}
+.person-settings .required-off .time-pair input{margin-top:auto;min-width:0}
+#pdf-preview-dialog [hidden]{display:none}
+.pdf-preview-formats{display:flex;flex-wrap:wrap;gap:8px}
+.pdf-preview-formats button[aria-pressed="true"]{background:#153e31;color:#fff}
+#pdf-preview-save{display:inline-block;background:#153e31;color:#fff;border-radius:6px;padding:7px 12px;text-decoration:none;font-weight:700}
+</style></head><body>
+<header><div class="app-brand"><span class="app-brand-logo"><img src="assets/farmart-logo.webp" width="1920" height="1080" alt="FarmArt"></span><div><h1 id="page-title" tabindex="-1">PLANEJAMENTO DE ESCALAS</h1><p>Desenvolvido por Gefferson Resende</p></div></div></header>
+<nav class="schedule-tabs" aria-label="Escalas">
+  <div class="schedule-tab-list" id="schedule-tab-list"></div>
+  <button type="button" id="add-schedule-tab" class="schedule-tab-add" aria-label="Adicionar aba" title="Adicionar aba">+</button>
+  <form class="schedule-tab-editor" id="schedule-tab-editor" hidden><label for="schedule-tab-name">Nome da aba</label><input id="schedule-tab-name" required maxlength="50"><button type="submit">Salvar nome</button><button type="button" id="cancel-schedule-tab">Cancelar</button></form>
+  <p class="small" id="schedule-tab-status" role="status"></p>
+</nav>
+<div class="schedule-location">
+  <label for="schedule-city-search">Cidade da escala (CE)</label>
+  <div class="city-combobox">
+    <input id="schedule-city-search" type="text" role="combobox" placeholder="Digite o nome da cidade" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-controls="schedule-city-options">
+    <ul id="schedule-city-options" role="listbox" aria-label="Cidades do Ceará" hidden></ul>
+  </div>
+  <input id="schedule-city" type="hidden">
+  <p class="small" id="schedule-city-search-status" role="status"></p>
+</div>
+<dialog id="delete-schedule-dialog" aria-labelledby="delete-schedule-title" aria-describedby="delete-schedule-message">
+  <h2 id="delete-schedule-title">Excluir aba?</h2><p id="delete-schedule-message"></p>
+  <div class="dialog-actions"><button type="button" id="cancel-delete-schedule" autofocus>Cancelar</button><button type="button" id="confirm-delete-schedule">Excluir aba</button></div>
+</dialog>
+<dialog id="pdf-preview-dialog" aria-labelledby="pdf-preview-title">
+  <div class="pdf-preview-heading"><h2 id="pdf-preview-title">Pré-visualização do PDF</h2><button type="button" id="pdf-preview-close" autofocus>Fechar</button></div>
+  <div class="pdf-preview-formats" role="group" aria-label="Formato do PDF">
+    <button type="button" data-export-pdf="grade">Grade</button>
+    <button type="button" data-export-pdf="cobertura">Cobertura</button>
+    <button type="button" data-export-pdf="individual">Individual</button>
+  </div>
+  <p id="pdf-preview-status" class="small" role="status"></p>
+  <iframe id="pdf-preview-frame" class="pdf-preview-frame" title="Prévia do PDF" hidden></iframe>
+  <div id="pdf-preview-actions" class="pdf-preview-actions" hidden><a id="pdf-preview-save" download>Baixar PDF</a><a id="pdf-preview-open" target="_blank" rel="noopener">Abrir em nova aba</a></div>
+</dialog>
+<dialog id="schedule-loading" aria-labelledby="schedule-loading-title">
+  <span class="schedule-spinner" aria-hidden="true"></span>
+  <h2 id="schedule-loading-title" role="status">Gerando escala…</h2>
+  <button type="button" id="cancel-generation" autofocus>Cancelar</button>
+</dialog>
+<main><aside><section><h2>Configuração</h2><form id="setup">
+<div class="scale-settings">
+<fieldset class="scale-setting"><legend>Período da escala</legend>
+<label for="import-csv">Importar escala anterior (CSV)</label>
+<input type="file" id="import-csv" accept=".csv,text/csv">
+<p id="import-status" class="small" role="status">Importe a equipe e ajuste o período para revisar ou continuar a escala do CSV.</p>
+<button type="button" id="clear-import" hidden>Desvincular escala anterior</button><div class="time-pair"><label>Início da escala<input id="start" type="date" required min="1900-01-01" max="2099-12-31"></label><label>Fim da escala<input id="end" type="date" required min="1900-01-01" max="2099-12-31"></label></div></fieldset><fieldset class="scale-setting"><legend>Feriados</legend><label for="holiday">Data do feriado</label><div class="holiday-input"><input id="holiday" type="date" aria-describedby="holiday-status"><button type="button" id="add-holiday">Marcar</button></div><label class="holiday-open-option"><input id="holiday-has-work" type="checkbox">Haverá expediente neste feriado</label><p class="small" id="holiday-status" role="status">Marque uma data por vez.</p><ul class="holiday-list" id="holidays" aria-label="Feriados marcados"></ul><details id="holiday-suggestions" open><summary id="holiday-suggestions-title">Feriados sugeridos</summary><p class="small" id="holiday-suggestions-status"></p><div id="suggested-holidays"></div><div class="holiday-calendar-links" id="holiday-calendar-links"></div></details></fieldset><fieldset class="scale-setting"><legend>Folgas</legend><label for="mode">Distribuição das folgas</label><select id="mode"><option value="rotate">Domingos alternados</option><option value="sunday-off">Folga todos os domingos</option></select><p class="small" id="rule"></p><fieldset class="no-off-settings"><legend>Ninguém folga no dia:</legend><div id="no-off-days"></div></fieldset></fieldset><fieldset class="scale-setting scale-hours"><legend>Horários</legend><button type="button" id="toggle-shift-hours" aria-controls="shift-hours-panel" aria-expanded="false">Configurar horários dos turnos</button>
+<div class="shift-hours-panel" id="shift-hours-panel" hidden>
+<p class="small">Jornada de 8h24, almoço de 1h a 2h e até 6h seguidas de trabalho.</p>
+<label for="shift-hours-select">Turno</label><select id="shift-hours-select"></select>
+<div class="time-pair"><label>Entrada<input type="time" id="shift-start"></label><label>Saída<input type="time" id="shift-end"></label></div>
+<div class="time-pair"><label>Saída para almoço<input type="time" id="shift-lunch-start"></label><label>Volta do almoço<input type="time" id="shift-lunch-end"></label></div><button type="button" id="save-shift-hours">Salvar horário</button>
+<p class="small" id="shift-hours-status" role="status"></p></div>
+<button type="button" class="business-hours-toggle" id="toggle-business-hours" aria-controls="business-hours-panel" aria-expanded="false">Configurar horário da empresa</button>
+<div class="shift-hours-panel" id="business-hours-panel" hidden>
+<div id="business-week"></div>
+<button type="button" id="save-business-hours">Salvar horário da empresa</button>
+<p class="small" id="business-hours-status" role="status"></p></div>
+<fieldset class="clerk-recommendations"><legend>Balconistas recomendados</legend>
+<label for="clerk-saturday">Aos sábados</label><select id="clerk-saturday"></select>
+<label for="clerk-sunday">Aos domingos</label><select id="clerk-sunday"></select>
+<label for="clerk-holiday">Nos feriados</label><select id="clerk-holiday"></select>
+<p class="small" id="clerk-recommendation-detail"></p>
+</fieldset>
+</fieldset>
+</div>
+<h2>Equipe</h2><p id="reorder-hint" class="small">Arraste pela alça ↕ para reordenar dentro da função. Pelo teclado, use Alt com as setas para cima ou para baixo na alça.</p><div id="people"></div><p id="reorder-status" class="small" role="status"></p><button type="button" id="add">Adicionar pessoa</button><button type="button" id="generate-schedule" class="primary">Gerar escala</button><p id="error" role="alert" hidden></p><label id="cash-coverage-option" class="cash-coverage-option" hidden><input id="allow-two-cash" type="checkbox">Gerar escala com 2 caixas totais no dia</label></form></section></aside>
+<section><h2 id="title">Escala do período</h2><div class="summary" id="summary"></div><div class="tools"><button id="csv" disabled>Baixar CSV</button><button id="pdf" disabled>Baixar PDF</button><button id="docx" disabled>Baixar DOCX</button></div><p id="status" class="small" role="status"></p><p id="comp-alert" class="comp-alert comp-alert-error" role="status" hidden>Há compensações sem data até o prazo de 30 dias.</p><details id="comp-open" class="comp-alert" open hidden><summary>Folgas compensatórias em aberto</summary><ul id="comp-notices"></ul></details><div class="grid" id="grid" tabindex="0" aria-label="Tabela da escala"></div>
+<section id="hourly-coverage" aria-labelledby="coverage-heading" hidden>
+<div class="coverage-header"><h3 id="coverage-heading">Cobertura por horário</h3>
+<label for="coverage-date">Data da cobertura<select id="coverage-date"></select></label></div>
+<p id="coverage-note" class="small" role="status"></p>
+<div id="coverage-chart" role="region" aria-label="Grade de cobertura por horário"></div>
+<p id="coverage-legend" hidden>0 indica uma faixa sem cobertura.</p>
+</section></section></main>
+<footer class="scale-default-actions"><div class="scale-footer-buttons"><button id="back-to-top" type="button" aria-label="Voltar ao topo" title="Voltar ao topo"><span aria-hidden="true">↑</span></button><button type="button" id="save-default-parameters">Salvar parâmetros como padrão</button></div><p id="default-parameters-status" class="small" role="status"></p></footer>
+<div id="team-removal-notices"></div>
+<script src="schedule.js?v=reduced-clerk-count"></script></body></html>
