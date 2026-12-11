@@ -344,10 +344,12 @@ const overridesByRow = new WeakMap();
 let holidays = new Set(stored?.holidays ?? []);
 let closedHolidayDays = new Set(stored?.closedHolidayDays ?? []);
 let settingsSequence = 0;
+const generalServicesRole = 'Serviços gerais';
 const deliveryRole = 'Entregador';
 const outsourcedDeliveryRole = 'Entregador Terceirizado';
 const teamRoles = [
-  ['Balconista','Balconistas'],['Caixa','Caixas'],['WhatsApp','WhatsApp'],[pharmacistRole,'Farmacêuticos(as)'],[deliveryRole,'Entregadores'],[outsourcedDeliveryRole,'Entregadores terceirizados']
+  ['Balconista','Balconistas'],['Caixa','Caixas'],['WhatsApp','WhatsApp'],[pharmacistRole,'Farmacêuticos(as)'],[deliveryRole,'Entregadores'],[outsourcedDeliveryRole,'Entregadores terceirizados'],
+  [generalServicesRole,generalServicesRole]
 ];
 function isTeamRole(role) {
   return teamRoles.some(([value]) => value === role);
@@ -2432,7 +2434,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=prioridade-folga-agendada');
+    const worker = new Worker('schedule.js?v=servicos-gerais');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -4395,7 +4397,8 @@ function scaleDisplayGroups(people) {
     {title:'Balconistas',role:'Balconista',before:{title:'Farmacêutico(a)',role:pharmacistRole}},
     {title:'Caixas',role:'Caixa'},
     {title:'WhatsApp',role:'WhatsApp'},
-    {title:'Entregadores',role:deliveryRole,after:{title:'Terceirizado',role:outsourcedDeliveryRole}}
+    {title:'Entregadores',role:deliveryRole,after:{title:'Terceirizado',role:outsourcedDeliveryRole}},
+    {title:generalServicesRole,role:generalServicesRole}
   ];
   return sections.flatMap(({title,role,before,after}) => {
     const subgroups = shiftOrder.map(shift => ({
