@@ -2444,7 +2444,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=somente-servicos-gerais');
+    const worker = new Worker('schedule.js?v=exportacao-servicos-gerais');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -4966,8 +4966,8 @@ function scheduleDayDescription(schedule,person,day,includeRole = false) {
     const shift = schedule.dailyShifts.get(day.date)?.get(person) ?? person.shift;
     const coverage = coverageFor(schedule,person,day.date);
     const roleWorked = coverage?.role ?? person.role;
-    const hideShiftLabel = reducedClerkHours(effectiveBusinessHours(cycleDay(day.date)%7,day.date)) ||
-      staggeredLunchDay(day.date);
+    const hideShiftLabel = person.role===generalServicesRole ||
+      reducedClerkHours(effectiveBusinessHours(cycleDay(day.date)%7,day.date)) || staggeredLunchDay(day.date);
     const label = roleWorked===pharmacistRole ? pharmacistRole : hideShiftLabel ? '' : shift;
     const rolePrefix = includeRole && person.role!==label ? person.role+' · ' : '';
     description = rolePrefix+(label ? label+'  |  ' : '')+
