@@ -1338,6 +1338,10 @@ function reliefCoversShift(person,colleague,people) {
   return intermediateCoversCashShift(person,colleague) || !reliefHasFixedCoverageShift(person,people) ||
     (shifts.slice(0,3).includes(person.shift) && person.shift === colleague.shift);
 }
+// On reduced days, a Caixa relief worker belongs to the cashier pool, not the clerk headcount.
+function cashReliefOnReducedDay(person,date) {
+  return person.role!=='Caixa' && person.reliefRole==='Caixa' && Boolean(reducedClerkCountForDate(date));
+}
 function cashReliefMatches(workers,people,day,target,accept = () => true) {
   const regular = workers.filter(person => roleOnDate(person,day.iso)==='Caixa');
   const backups = workers.filter(person => roleOnDate(person,day.iso)===person.role && person.role !== 'Caixa' && person.reliefRole === 'Caixa');
@@ -1372,6 +1376,7 @@ function cashReliefMatches(workers,people,day,target,accept = () => true) {
 }
 function reliefRestConflict(a,b,date,mode,people) {
   const iso = isoDate(date);
+  if (cashReliefOnReducedDay(a,date) || cashReliefOnReducedDay(b,date)) return false;
   return reliefPair(a,b,people) && !holidayClosed(iso) && !sundayOff(mode,cycleDay(date)) &&
     !onLeave(a,iso) && !onLeave(b,iso) && offOn(a,date) && offOn(b,date);
 }
@@ -2329,7 +2334,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=reduced-clerk-count');
+    const worker = new Worker('schedule.js?v=cash-relief-reduced');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -3362,7 +3367,10 @@ function noEligibleShift(person,day) {
   return Error('Em '+formatDate(day.iso)+', '+person.name+' está sem um turno disponível. Confira as restrições de cobertura nos ajustes do funcionário.');
 }
 function roleOnDate(person,iso) {
-  return person.roleOverrides?.[iso] ?? person.role;
+  const override = person.roleOverrides?.[iso];
+  if (override) return override;
+  const date = Date.parse(iso+'T00:00:00Z');
+  return cashReliefOnReducedDay(person,date) ? 'Caixa' : person.role;
 }
 function assignDailyShifts(schedule) {
   const dailyShifts = new Map();
