@@ -1513,9 +1513,11 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   const sundayChanges = (person,pattern) => referenceSundays.get(person).filter(day =>
     pattern[cycleDay(day.date)] !== (person.referenceDays[day.iso]!=='T')).length;
   const scheduledSundayExceptions = new Set();
+  const restTeam = limitedRestTeam(people);
   const available = new Map(people.map(person => {
     const required = [...(person.markedOff ?? [])].flatMap(iso => {
       const cycle = cycleDay(Date.parse(iso));
+      if (restTeam.includes(person) && cycle%7!==6 && !allStaffWorkDay(Date.parse(iso))) return [];
       const holidayRestHandledByDate=holidays.has(iso) && (blockedOffDays.has(cycle%7) || (person.role==='Caixa' && cycle%7!==6));
       return holidayRestHandledByDate ? [] : [cycle];
     });
@@ -2309,7 +2311,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:41},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:42},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2430,7 +2432,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=uma-folga-equipe-pequena');
+    const worker = new Worker('schedule.js?v=prioridade-folga-agendada');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -2511,7 +2513,7 @@ function smallTeamRestLimitApplies(date) {
   return !effectiveBusinessHours(weekday,date).closed && !holidayClosed(isoDate(date));
 }
 function smallTeamRestError(day) {
-  return new Error('Em '+formatDate(day.iso,true)+', mais de um balconista ou caixa ficaria de folga. Com até cinco pessoas nessas funções, só uma pode folgar por dia de expediente. Confira as folgas agendadas, os dias bloqueados e a regra de duas folgas por semana.');
+  return new CoverageError('Em '+formatDate(day.iso,true)+', mais de um balconista ou caixa ficaria de folga. Com até cinco pessoas nessas funções, só uma pode folgar por dia de expediente. Confira as folgas agendadas, os dias bloqueados e a regra de duas folgas por semana.');
 }
 function prepareSchedule(schedule) {
   continuousClerkDates.clear();
@@ -2520,10 +2522,18 @@ function prepareSchedule(schedule) {
   const regularSchedule = {...schedule,outsourced,people:people.filter(person => person.role!==outsourcedDeliveryRole)};
   const {mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest,allowSmallTeamShortage} = regularSchedule;
   const restTeam = limitedRestTeam(people);
-  const requestedRestConflict = dates.find(({date,iso}) => smallTeamRestLimitApplies(date) &&
-    restTeam.filter(person => !onLeave(person,iso) &&
-      (person.markedOff?.has(iso) || (person.weekendsOff && cycleDay(date)%7>=5))).length>1);
-  if (requestedRestConflict) throw smallTeamRestError(requestedRestConflict);
+  const reservedRest = new Map();
+  for (const day of dates) {
+    if (!smallTeamRestLimitApplies(day.date)) continue;
+    const fixed = restTeam.filter(person => !onLeave(person,day.iso) &&
+      (person.markedOff?.has(day.iso) || (person.weekendsOff && cycleDay(day.date)%7>=5)));
+    if (fixed.length>1) {
+      const names = fixed.map(person => person.name).join(' e ');
+      throw Error('Em '+formatDate(day.iso,true)+', há folgas fixadas para '+names+
+        '. A data permite uma só folga entre balconistas e caixas. Altere uma das folgas agendadas ou a configuração de fim de semana.');
+    }
+    if (fixed.length) reservedRest.set(day.date,fixed[0]);
+  }
   for (const day of dates) {
     if (!restTeam.length || cycleDay(day.date)%7!==6 || day.date+6*DAY>dates.at(-1).date) continue;
     const week = Array.from({length:7},(_,index) => day.date+index*DAY);
@@ -2602,7 +2612,7 @@ function prepareSchedule(schedule) {
   const repairWeeks = new Map();
   while (true) {
     for (const person of people) person.compensations = new Map();
-    applyWeeklyHolidayRules(regularSchedule,repairWeeks);
+    applyWeeklyHolidayRules(regularSchedule,repairWeeks,reservedRest);
     repairIndependentDelivery(regularSchedule);
     planCompensations(regularSchedule);
     regularSchedule.dailyShifts = assignDailyShifts(regularSchedule);
@@ -2626,13 +2636,17 @@ function prepareSchedule(schedule) {
       return working<minimum || working>limit;
     });
     const clerkConflict = sundayClerkConflict(schedule);
+    const unplacedBooking = dates.find(({date,iso}) => restTeam.some(person =>
+      person.markedOff?.has(iso) && !offOn(person,date)));
     const teamRestConflict = dates.find(({date,iso}) => smallTeamRestLimitApplies(date) &&
       restTeam.filter(person => !onLeave(person,iso) && offOn(person,date)).length>1);
-    const conflict = teamRestConflict || (allowSmallTeamShortage ? deliveryConflict :
+    const conflict = unplacedBooking || teamRestConflict || (allowSmallTeamShortage ? deliveryConflict :
       (restConflict || hourlyGap?.day || cashConflict || extraRestConflict || reducedClerkConflict || clerkConflict || deliveryConflict));
     if (!conflict) break;
     const week = sundayWeekStart(conflict.date);
-    const error = teamRestConflict ? smallTeamRestError(teamRestConflict)
+    const error = unplacedBooking ? new CoverageError('Em '+formatDate(unplacedBooking.iso,true)+
+      ', não foi possível preservar a folga agendada e redistribuir as demais folgas da semana. Confira os dias disponíveis.')
+      : teamRestConflict ? smallTeamRestError(teamRestConflict)
       : restConflict ? cashRestConflictError(restConflict)
       : hourlyGap ? hourlyCoverageError(hourlyGap)
       : cashConflict ? cashCoverageError(conflict,regularSchedule)
@@ -2789,7 +2803,7 @@ function preservesRestRuns(person,start,end,extra,periodEnd = Infinity,periodSta
   }
   return true;
 }
-function applyWeeklyHolidayRules(schedule,repairWeeks = new Map()) {
+function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
   const {dates,people,mode,allowTwoCash} = schedule;
   const first = dates[0].date;
   const last = dates.at(-1).date;
@@ -2877,7 +2891,9 @@ function applyWeeklyHolidayRules(schedule,repairWeeks = new Map()) {
         });
         const prohibited = date => person.shiftOverrides?.[isoDate(date)] ||
           person.weekendsOff || (!moveSunday && cycleDay(date)%7===6) || holidays.has(isoDate(date)) ||
-          allStaffWorkDay(date) || personalRestBlocked(person,date);
+          allStaffWorkDay(date) || personalRestBlocked(person,date) ||
+          (repair && restTeam.includes(person) && !onLeave(person,isoDate(date)) &&
+            reservedRest.has(date) && reservedRest.get(date)!==person);
         const choices = editable.filter(date => !required.includes(date) && !prohibited(date));
         const count = 2-fixed.length-required.length;
         const pairs = count===0 ? [[]] : count===1 ? choices.map(date => [date]) : count===2
@@ -2898,7 +2914,9 @@ function applyWeeklyHolidayRules(schedule,repairWeeks = new Map()) {
           return (role==='Balconista' || role===deliveryRole || (role==='Caixa' && (members.length===2 || cycleDay(date)%7<5))) && date<=last && cycleDay(date)%7!==6 && holidays.has(iso) &&
             !person.shiftOverrides?.[iso] &&
             !holidayClosed(iso) && !allStaffWorkDay(date) && !personalRestBlocked(person,date) && !onLeave(person,iso) &&
-            !person.markedOff?.has(iso);
+            !person.markedOff?.has(iso) &&
+            !(repair && restTeam.includes(person) && reservedRest.has(date) &&
+              reservedRest.get(date)!==person);
         });
         const holidayPatterns = flexibleHolidays.reduce((patterns,date) => {
           const reference = person.referenceDays?.[isoDate(date)];
@@ -3034,8 +3052,9 @@ function applyWeeklyHolidayRules(schedule,repairWeeks = new Map()) {
             }
             if (repair && restTeam.includes(person) && weekDates.some(({date,iso}) =>
               smallTeamRestLimitApplies(date) && !onLeave(person,iso) && offOn(person,date) &&
-              restTeam.some(other => other!==person && (placedRoles.has(other.role) || assigned.includes(other)) &&
-                !onLeave(other,iso) && offOn(other,date)))) continue;
+              ((reservedRest.has(date) && reservedRest.get(date)!==person) ||
+                restTeam.some(other => other!==person && (placedRoles.has(other.role) || assigned.includes(other)) &&
+                  !onLeave(other,iso) && offOn(other,date))))) continue;
             if (role==='Caixa' && !schedule.allowSmallTeamShortage && editable.some(date => date<=last && cashRestLimitApplies(date) &&
               !onLeave(person,isoDate(date)) && offOn(person,date) &&
               assigned.some(worker => !onLeave(worker,isoDate(date)) && offOn(worker,date)))) continue;
