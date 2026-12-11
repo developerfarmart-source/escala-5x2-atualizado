@@ -2313,7 +2313,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:42},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:43},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2434,7 +2434,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=horarios-servicos-gerais');
+    const worker = new Worker('schedule.js?v=cobertura-abertura-caixa');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -2881,7 +2881,8 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
         (restTeam.length>0 || (clerkRecommendations.sunday==='2-2' &&
         people.some(person => person.role==='Balconista' && coversRole(person,'Caixa'))));
       const options = members.map(person => {
-        const fixed = fixedDays.filter(date => regularOffOn(person,date));
+        const recorded = repair ? fixedDays.filter(date => person.history?.[isoDate(date)]) : fixedDays;
+        const fixed = recorded.filter(date => regularOffOn(person,date));
         const required = editable.filter(date => {
           const iso = isoDate(date);
           if (person.weekendsOff && cycleDay(date)%7>=5) return true;
@@ -2896,10 +2897,15 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
           allStaffWorkDay(date) || personalRestBlocked(person,date) ||
           (repair && restTeam.includes(person) && !onLeave(person,isoDate(date)) &&
             reservedRest.has(date) && reservedRest.get(date)!==person);
+        // The cycle is only a draft for dates before the period with no imported record.
+        const unknownDays = fixedDays.filter(date => !recorded.includes(date) &&
+          (person.weekendsOff ? cycleDay(date)%7>=5 :
+            cycleDay(date)%7===6 && !moveSunday ? regularOffOn(person,date) : !prohibited(date))).length;
         const choices = editable.filter(date => !required.includes(date) && !prohibited(date));
         const count = 2-fixed.length-required.length;
-        const pairs = count===0 ? [[]] : count===1 ? choices.map(date => [date]) : count===2
-          ? choices.flatMap((date,i) => choices.slice(i+1).map(other => [date,other])) : [];
+        const pairs = [[],...choices.map(date => [date]),
+          ...choices.flatMap((date,i) => choices.slice(i+1).map(other => [date,other]))]
+          .filter(pair => pair.length<=count && pair.length+unknownDays>=count);
         const preferredRestDates = new Set(choices.filter(date => preferFirstRest(cycleDay(date)%7) &&
           !effectiveBusinessHours(cycleDay(date)%7,date).closed &&
           !people.some(other => other!==person && !onLeave(other,isoDate(date)) && regularOffOn(other,date))));
@@ -3064,7 +3070,7 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
               !run.some(({date,iso,past}) => (past && importedRange && !person.history?.[iso]) || offOn(person,date)))) continue;
             const weekEnd = Math.min(last,sunday+6*DAY);
             if (!preservesRestRuns(person,Math.max(first,sunday),weekEnd,undefined,
-              person.rebuildCashWeekdays ? weekEnd : last)) continue;
+              person.rebuildCashWeekdays ? weekEnd : last,repair ? first : -Infinity)) continue;
             if (editable.some(date => people.some(other =>
               (!repair || placedRoles.has(other.role) || assigned.includes(other)) &&
               reliefRestConflict(person,other,date,mode,people)))) continue;
