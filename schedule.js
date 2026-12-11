@@ -1471,7 +1471,7 @@ function checkReliefRest(schedule) {
     }
   }
 }
-function allocate(people, mode, dates = [], allowTwo = false, allowShortage = false, allowClerkCoverRest = false) {
+function allocate(people, mode, dates = [], allowTwo = false, allowShortage = false, allowClerkCoverRest = false, allowSmallTeamShortage = false) {
   const cashRelief = cashReliefEnabled(people);
   const cashBackups = people.some(person => person.role !== 'Caixa' && coversRole(person,'Caixa'));
   const cashPool = cashBackups ? people.filter(person => person.role === 'Caixa' || coversRole(person,'Caixa')) : [];
@@ -1494,6 +1494,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
     : group);
   const holidayRuns = holidayRunsInPeriod(dates);
   const cashCount = people.filter(person => person.role === 'Caixa').length;
+  if (allowSmallTeamShortage) for (const group of groups) if (group.label==='Caixa') group.limit=group.members.length;
   const cashSundayException = allowTwo && !cashRelief && mode === 'rotate' && cashCount === 2;
   const extendedCashRelief = cashBackups && mode==='rotate' && cashCount>2;
   const cashSundayPatterns = cashSundayException || extendedCashRelief ? rotatingRestPatterns(schedules(mode,false,true)).filter(respectsBlockedDays) : [];
@@ -1555,7 +1556,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
         available.get(a).length-available.get(b).length;
     });
     let rebuildCashWeekdays = false;
-    const cashRules = label === 'Caixa' ? dates.flatMap(({date,iso}) => {
+    const cashRules = label === 'Caixa' && !allowSmallTeamShortage ? dates.flatMap(({date,iso}) => {
       // These holiday dates use the weekday block on other dates, so resolve their
       // cash coverage with holiday-specific rest during the weekly pass.
       if (holidays.has(iso) && blockedOffDays.has(cycleDay(date)%7)) return [];
@@ -1637,7 +1638,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
         if (days.some((off,d) => off && inScope(d) && used[d] >= capacity)) continue;
         if (order.slice(0,index).some(other => (
           reliefPair(order[index],other,people) ||
-          (order[index].role==='Caixa' && other.role==='Caixa')
+          (!allowSmallTeamShortage && order[index].role==='Caixa' && other.role==='Caixa')
         ) && days.some((off,d) => off && inScope(d) && other.days[d]))) continue;
         days.forEach((off,d) => { if (off) used[d]++; });
         order[index].days = days;
@@ -1738,7 +1739,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   // Weekly repair evaluates the actual balcony count after assigning cashier relief.
   if (!(mode==='rotate' && clerkRecommendations.sunday==='2-2' &&
       people.some(person => person.role==='Balconista' && coversRole(person,'Caixa')))) {
-    enforceRoleCoverage(people,available,restrictedGroups(people,allowClerkCoverRest),dates,'Balconista',mode,allowShortage);
+    if (!allowSmallTeamShortage) enforceRoleCoverage(people,available,restrictedGroups(people,allowClerkCoverRest),dates,'Balconista',mode,allowShortage);
   }
   enforceRoleCoverage(people,available,groups,dates,'WhatsApp',mode);
   return people;
@@ -2269,13 +2270,13 @@ function restoreSnapshotValue(key,value) {
 }
 function encodeGeneratedSchedule({computed,settings,fingerprint}) {
   const {people,dailyShifts,reliefCoverage,start,end,mode,dates,holidays,notices,pendingCompensations,
-    allowShortage,allowTwoCash,cashRelief} = computed.schedule;
+    allowShortage,allowSmallTeamShortage,allowTwoCash,cashRelief} = computed.schedule;
   const indexes = new Map(people.map((person,index) => [person,index]));
   const shiftsByDate = new Map([...dailyShifts].map(([date,assignments]) => [date,
     [...assignments].map(([person,shift]) => [indexes.get(person),shift])]));
   const coverageByDate = new Map([...reliefCoverage].map(([date,coverage]) => [date,
     [...coverage].map(([person,{colleague,...entry}]) => [indexes.get(person),{...entry,colleague:indexes.get(colleague)}])]));
-  const schedule = {people,start,end,mode,dates,holidays,notices,pendingCompensations,allowShortage,allowTwoCash,cashRelief};
+  const schedule = {people,start,end,mode,dates,holidays,notices,pendingCompensations,allowShortage,allowSmallTeamShortage,allowTwoCash,cashRelief};
   const encodeSupport = support => [...(support ?? [])].map(([date,assignments]) => [date,
     [...assignments].map(([person,intervals]) => [indexes.get(person),intervals])]);
   return JSON.stringify({computed:{schedule,continuousDates:computed.continuousDates},
@@ -2414,7 +2415,8 @@ function computeSchedule(schedule) {
         }
       }
       if (!(error instanceof CoverageError)) throw error;
-      prepareSchedule({...schedule,allowShortage:true});
+      const allowSmallTeamShortage = schedule.people.filter(person => person.role==='Balconista').length===2;
+      prepareSchedule({...schedule,allowShortage:true,allowSmallTeamShortage});
     }
   }
   CYCLE = standardCycle;
@@ -2428,7 +2430,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=folguista-balcao-caixa');
+    const worker = new Worker('schedule.js?v=dois-balconistas-desfalque');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -2505,7 +2507,7 @@ function prepareSchedule(schedule) {
   const people = schedule.people;
   const outsourced = people.filter(person => person.role===outsourcedDeliveryRole);
   const regularSchedule = {...schedule,outsourced,people:people.filter(person => person.role!==outsourcedDeliveryRole)};
-  const {mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest} = regularSchedule;
+  const {mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest,allowSmallTeamShortage} = regularSchedule;
   for (const person of regularSchedule.people) for (const {date,iso} of dates) {
     if (!personalRestBlocked(person,date) || holidayClosed(iso) || onLeave(person,iso)) continue;
     if (person.markedOff?.has(iso) || (person.weekendsOff && cycleDay(date)%7===5) || pharmacistHolidayOff(person,iso)) {
@@ -2524,7 +2526,7 @@ function prepareSchedule(schedule) {
     if (reason) throw Error('Em '+formatDate(day.iso,true)+', o turno definido para '+person.name+' conflita com a escala: '+reason+'.');
   }
   const cashiers = people.filter(person => person.role==='Caixa');
-  for (const role of ['Caixa','Balconista']) {
+  for (const role of allowSmallTeamShortage ? [] : ['Caixa','Balconista']) {
     for (const day of dates) {
       const staff = regularSchedule.people.filter(person => roleOnDate(person,day.iso)===role || coversRole(person,role));
       const window = coverageWindow(day);
@@ -2541,7 +2543,7 @@ function prepareSchedule(schedule) {
   }
   const overlappingRequests = dates.find(day => cashRestLimitApplies(day.date) &&
     cashiers.filter(person => !onLeave(person,day.iso) && person.markedOff?.has(day.iso)).length>1);
-  if (overlappingRequests) throw cashRestConflictError(overlappingRequests);
+  if (overlappingRequests && !allowSmallTeamShortage) throw cashRestConflictError(overlappingRequests);
   const drivers = people.filter(person => person.role===deliveryRole);
   if (drivers.length) {
     const deliveryStaff = people.filter(person => person.role===deliveryRole ||
@@ -2570,7 +2572,7 @@ function prepareSchedule(schedule) {
     person.regularRestByDate = new Map();
     person.extraHolidayRest = new Set();
   }
-  if (regularSchedule.people.length) allocate(regularSchedule.people,mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest);
+  if (regularSchedule.people.length) allocate(regularSchedule.people,mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest,allowSmallTeamShortage);
   const repairWeeks = new Map();
   while (true) {
     for (const person of people) person.compensations = new Map();
@@ -2580,7 +2582,7 @@ function prepareSchedule(schedule) {
     regularSchedule.dailyShifts = assignDailyShifts(regularSchedule);
     applyReliefCoverage(regularSchedule);
     checkReliefRest(regularSchedule);
-    const restConflict = dates.find(day => cashRestLimitApplies(day.date) &&
+    const restConflict = !allowSmallTeamShortage && dates.find(day => cashRestLimitApplies(day.date) &&
       cashiers.filter(person => !onLeave(person,day.iso) && offOn(person,day.date)).length>1);
     clerkRestCoverageConflict(regularSchedule);
     const hourlyGap = ensureHourlyCoverage(regularSchedule);
@@ -2598,7 +2600,8 @@ function prepareSchedule(schedule) {
       return working<minimum || working>limit;
     });
     const clerkConflict = sundayClerkConflict(schedule);
-    const conflict = restConflict ?? hourlyGap?.day ?? cashConflict ?? extraRestConflict ?? reducedClerkConflict ?? clerkConflict ?? deliveryConflict;
+    const conflict = allowSmallTeamShortage ? deliveryConflict :
+      (restConflict || hourlyGap?.day || cashConflict || extraRestConflict || reducedClerkConflict || clerkConflict || deliveryConflict);
     if (!conflict) break;
     const week = sundayWeekStart(conflict.date);
     const error = restConflict ? cashRestConflictError(restConflict)
@@ -2626,11 +2629,11 @@ function prepareSchedule(schedule) {
   reinforceClerkClosing(schedule);
   clerkRestCoverageConflict(schedule);
   const hourlyGap = ensureHourlyCoverage(schedule);
-  if (hourlyGap) throw hourlyCoverageError(hourlyGap);
+  if (hourlyGap && !allowSmallTeamShortage) throw hourlyCoverageError(hourlyGap);
   const extraRestConflict = clerkRestCoverageConflict(schedule);
-  if (extraRestConflict) throw clerkRestCoverageError(extraRestConflict);
+  if (extraRestConflict && !allowSmallTeamShortage) throw clerkRestCoverageError(extraRestConflict);
   const clerkConflict = sundayClerkConflict(schedule);
-  if (clerkConflict) throw sundayClerkError(clerkConflict);
+  if (clerkConflict && !allowSmallTeamShortage) throw sundayClerkError(clerkConflict);
   for (const person of people) for (const day of dates) {
     const shift = person.shiftOverrides?.[day.iso];
     if (!shift) continue;
@@ -2902,6 +2905,7 @@ function applyWeeklyHolidayRules(schedule,repairWeeks = new Map()) {
           const special = requiredCashShifts(date,mode);
           const left = options.length-index;
           const cashRequirement = cashStaffRequirement(date,mode,schedule.cashRelief);
+          if (schedule.allowSmallTeamShortage && ['Caixa','Balconista'].includes(role)) return true;
           if (role === 'Caixa' && cashRequirement !== null && (!schedule.allowShortage || cashRequirement===1)) {
             const backups = people.filter(person => person.role !== 'Caixa' && coversRole(person,'Caixa'));
             if (backups.length) {
@@ -2987,7 +2991,7 @@ function applyWeeklyHolidayRules(schedule,repairWeeks = new Map()) {
           }
           const groupsFit = limited.every(({members,limit}) => editable.every(date =>
             sundayOff(mode,cycleDay(date)) || holidayClosed(isoDate(date)) ||
-            (role==='Caixa' && staggeredLunchDay(date)) || [...assigned,person].filter(worker => members.includes(worker) && regularOffOn(worker,date)).length<=limit
+            (role==='Caixa' && (staggeredLunchDay(date) || schedule.allowSmallTeamShortage)) || [...assigned,person].filter(worker => members.includes(worker) && regularOffOn(worker,date)).length<=limit
           ));
           if (!groupsFit) continue;
           for (const holidayPattern of allowHolidayChanges ? holidayPatterns : [previousHolidayRest]) {
@@ -2995,7 +2999,7 @@ function applyWeeklyHolidayRules(schedule,repairWeeks = new Map()) {
               if (holidayPattern.includes(date)) person.extraHolidayRest.add(date);
               else person.extraHolidayRest.delete(date);
             }
-            if (role==='Caixa' && editable.some(date => date<=last && cashRestLimitApplies(date) &&
+            if (role==='Caixa' && !schedule.allowSmallTeamShortage && editable.some(date => date<=last && cashRestLimitApplies(date) &&
               !onLeave(person,isoDate(date)) && offOn(person,date) &&
               assigned.some(worker => !onLeave(worker,isoDate(date)) && offOn(worker,date)))) continue;
             if (holidayRuns.some(run => run.some(({date}) => flexibleHolidays.includes(date)) &&
@@ -3037,7 +3041,7 @@ function applyWeeklyHolidayRules(schedule,repairWeeks = new Map()) {
   }
 }
 function cashRestConflictError(day) {
-  return Error('Em '+formatDate(day.iso,true)+', mais de um caixa ficaria de folga. Só um caixa pode folgar por dia de expediente.');
+  return new CashCoverageError('Em '+formatDate(day.iso,true)+', mais de um caixa ficaria de folga. Só um caixa pode folgar por dia de expediente.');
 }
 function cashRestLimitApplies(date) {
   return !staggeredLunchDay(date) && !effectiveBusinessHours(cycleDay(date)%7,date).closed;
@@ -4298,7 +4302,7 @@ function reinforceClerkClosing(schedule) {
   }
 }
 function coverageShortages(schedule,day,workers,role) {
-  if (sundayOff(schedule.mode,cycleDay(day.date)) || holidayClosed(day.iso) ||
+  if ((!schedule.allowSmallTeamShortage && sundayOff(schedule.mode,cycleDay(day.date))) || holidayClosed(day.iso) ||
       effectiveBusinessHours(cycleDay(day.date)%7,day.date).closed) return '';
   const assigned = schedule.dailyShifts.get(day.date);
   const staff = workers.filter(person => (coverageFor(schedule,person,day.date)?.role ?? person.role) === role);
@@ -4310,9 +4314,14 @@ function coverageShortages(schedule,day,workers,role) {
     : clerkSunday(day.date,schedule.mode) ? Math.max(sundayClerkCounts(day.date).at(-1),staff.length)
       : recommendation?.[0] ?? (requiredCashShifts(day.date,schedule.mode) ? count : 2);
   if (continuousRoleDay(day.date,role)) return staff.length<expected ? 'Faltam '+(expected-staff.length) : '';
-  const targets = role==='Balconista' ? clerkTargetsForDate(day.date,expected) : counterShiftTargets(expected);
+  if (schedule.allowSmallTeamShortage) {
+    const window = coverageWindow(day);
+    const gap = window && firstCoverageGap(window,staff.flatMap(person => coverageIntervals(schedule,person,day,role,window)));
+    if (gap) return 'Sem cobertura: '+clockTime(gap.from)+' às '+clockTime(gap.to);
+  }
+  const targets = (role==='Balconista' ? clerkTargetsForDate(day.date,expected) : counterShiftTargets(expected)) ?? [];
   const gaps = shifts.slice(0,3).flatMap((shift,i) => {
-    const missing = targets[i]-staff.filter(person => (assigned?.get(person) ?? person.shift) === shift).length;
+    const missing = (targets[i] ?? 0)-staff.filter(person => (assigned?.get(person) ?? person.shift) === shift).length;
     return missing>0 ? [shift+': faltam '+missing] : [];
   });
   if (role==='Balconista') {
