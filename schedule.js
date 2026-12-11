@@ -2313,7 +2313,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:43},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:44},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2434,7 +2434,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=cobertura-abertura-caixa');
+    const worker = new Worker('schedule.js?v=sabado-servicos-gerais');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -3265,6 +3265,10 @@ function reducedDayLunch(schedule,person,date) {
   return [clockTime(leave),clockTime(leave+60)];
 }
 function shiftDayTiming(shift,date,role,schedule,person) {
+  if (role===generalServicesRole && date!==undefined && cycleDay(date)%7===5 &&
+      !effectiveBusinessHours(5,date).closed) {
+    return {...shiftPreset('07:00','12:00','13:00','16:24'),adjusted:false,shortfall:0};
+  }
   if (staggeredLunchDay(date)) {
     return {periods:[['07:00','16:24']],lunch:reducedDayLunch(schedule,person,date),adjusted:true,shortfall:0};
   }
