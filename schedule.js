@@ -1139,8 +1139,8 @@ function specialStaffDay(date) {
   return day===5 ? 'saturday' : undefined;
 }
 function clerkRecommendation(date) {
-  if (allStaffWorkDay(date)) return undefined;
   const weekday = cycleDay(date)%7;
+  if (weekday!==5 && allStaffWorkDay(date)) return undefined;
   if (weekday===6 || effectiveBusinessHours(weekday,date).closed) return undefined;
   const key = holidays.has(isoDate(date)) ? 'holiday' : weekday===5 ? 'saturday' :
     staggeredLunchDay(date) ? 'holiday' : undefined;
@@ -2309,7 +2309,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:39},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:40},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2430,7 +2430,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=dois-balconistas-desfalque');
+    const worker = new Worker('schedule.js?v=sabado-com-distribuicao');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
