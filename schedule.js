@@ -345,6 +345,9 @@ let holidays = new Set(stored?.holidays ?? []);
 let closedHolidayDays = new Set(stored?.closedHolidayDays ?? []);
 let settingsSequence = 0;
 const generalServicesRole = 'Serviços gerais';
+function generalServicesOnly(people) {
+  return people.length>0 && people.every(person => person.role===generalServicesRole);
+}
 const deliveryRole = 'Entregador';
 const outsourcedDeliveryRole = 'Entregador Terceirizado';
 const teamRoles = [
@@ -1474,6 +1477,7 @@ function checkReliefRest(schedule) {
   }
 }
 function allocate(people, mode, dates = [], allowTwo = false, allowShortage = false, allowClerkCoverRest = false, allowSmallTeamShortage = false) {
+  const servicesOnly = generalServicesOnly(people);
   const cashRelief = cashReliefEnabled(people);
   const cashBackups = people.some(person => person.role !== 'Caixa' && coversRole(person,'Caixa'));
   const cashPool = cashBackups ? people.filter(person => person.role === 'Caixa' || coversRole(person,'Caixa')) : [];
@@ -1490,7 +1494,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
     throw Error('Os dias marcados em “Ninguém folga no dia” deixam poucas opções para distribuir duas folgas semanais.');
   }
   const totalOff = Array(CYCLE).fill(0);
-  const groups = restrictedGroups(people,allowClerkCoverRest).map(group => cashBackups
+  const groups = servicesOnly ? [] : restrictedGroups(people,allowClerkCoverRest).map(group => cashBackups
     ? group.label==='Caixa' ? {...group,limit:2,members:cashPool}
       : {...group,members:group.members.filter(person => !cashPool.includes(person))}
     : group);
@@ -1503,7 +1507,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   const cashConflict = holidayRuns.find(run =>
     run.every(day => !day.past) && run.reduce((sum,day) => sum+allowedCashTargets(cashStaffRequirement(day.date,mode,cashRelief) ?? 0,allowTwo || cashRelief).at(-1),0)>2*(cashBackups ? cashPool.length : cashCount)
   );
-  if (cashConflict && !allowShortage) {
+  if (cashConflict && !allowShortage && !servicesOnly) {
     throw new CashCoverageError('A cobertura de caixas entre '+formatDate(cashConflict[0].iso)+' e '+formatDate(cashConflict[2].iso)+' exige mais escalações do que o limite de dois feriados seguidos por pessoa permite.');
   }
   const restricted = new Set(groups.flatMap(group => group.members));
@@ -1746,7 +1750,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   // Weekly repair evaluates the actual balcony count after assigning cashier relief.
   if (!(mode==='rotate' && clerkRecommendations.sunday==='2-2' &&
       people.some(person => person.role==='Balconista' && coversRole(person,'Caixa')))) {
-    if (!allowSmallTeamShortage) enforceRoleCoverage(people,available,restrictedGroups(people,allowClerkCoverRest),dates,'Balconista',mode,allowShortage);
+    if (!allowSmallTeamShortage && !servicesOnly) enforceRoleCoverage(people,available,restrictedGroups(people,allowClerkCoverRest),dates,'Balconista',mode,allowShortage);
   }
   enforceRoleCoverage(people,available,groups,dates,'WhatsApp',mode);
   return people;
@@ -2316,7 +2320,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:45},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:46},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2398,6 +2402,9 @@ async function generate() {
   if (generated) backToTop();
 }
 function computeSchedule(schedule) {
+  if (generalServicesOnly(schedule.people)) {
+    schedule.people = schedule.people.map(person => ({...person,reliefRole:'',roleOverrides:undefined}));
+  }
   if (importedRange) {
     importedRange = {...importedRange,end:isoDate(schedule.dates[0].date-DAY)};
     for (const person of schedule.people) {
@@ -2437,7 +2444,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=domingo-servicos-gerais');
+    const worker = new Worker('schedule.js?v=somente-servicos-gerais');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -2523,6 +2530,7 @@ function smallTeamRestError(day) {
 function prepareSchedule(schedule) {
   continuousClerkDates.clear();
   const people = schedule.people;
+  const servicesOnly = generalServicesOnly(people);
   const outsourced = people.filter(person => person.role===outsourcedDeliveryRole);
   const regularSchedule = {...schedule,outsourced,people:people.filter(person => person.role!==outsourcedDeliveryRole)};
   const {mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest,allowSmallTeamShortage} = regularSchedule;
@@ -2568,7 +2576,7 @@ function prepareSchedule(schedule) {
     if (reason) throw Error('Em '+formatDate(day.iso,true)+', o turno definido para '+person.name+' conflita com a escala: '+reason+'.');
   }
   const cashiers = people.filter(person => person.role==='Caixa');
-  for (const role of allowSmallTeamShortage ? [] : ['Caixa','Balconista']) {
+  for (const role of allowSmallTeamShortage || servicesOnly ? [] : ['Caixa','Balconista']) {
     for (const day of dates) {
       const staff = regularSchedule.people.filter(person => roleOnDate(person,day.iso)===role || coversRole(person,role));
       const window = coverageWindow(day);
@@ -2634,7 +2642,7 @@ function prepareSchedule(schedule) {
     applyOutsourcedDeliveryCoverage(schedule);
     const deliveryConflict = deliveryCoverageConflict(schedule);
     const extraRestConflict = clerkRestCoverageConflict(schedule);
-    const reducedClerkConflict = dates.find(day => {
+    const reducedClerkConflict = !servicesOnly && dates.find(day => {
       if (!staggeredLunchDay(day.date) || sundayOff(mode,cycleDay(day.date))) return false;
       const {minimum,limit} = roleStaffBounds('Balconista',day.date,mode,people.length);
       const working = people.filter(person => !offOn(person,day.date) &&
@@ -3533,6 +3541,7 @@ function clerkSunday(date,mode) {
   return cycle%7===6 && !sundayOff(mode,cycle) && !effectiveBusinessHours(6,date).closed;
 }
 function sundayClerkConflict(schedule) {
+  if (generalServicesOnly(schedule.people)) return;
   return schedule.dates.find(day => {
     if (!clerkSunday(day.date,schedule.mode)) return false;
     const assigned = schedule.dailyShifts.get(day.date);
@@ -4253,6 +4262,7 @@ function applyOutsourcedDeliveryCoverage(schedule) {
   }
 }
 function cashCoverageConflict(schedule,reducedOnly = false) {
+  if (generalServicesOnly(schedule.people)) return;
   if (!schedule.people.some(person => coversRole(person,'Caixa')) && !schedule.dates.some(day => staggeredLunchDay(day.date))) return;
   for (const day of schedule.dates) {
     if (reducedOnly && !staggeredLunchDay(day.date)) continue;
@@ -4448,6 +4458,7 @@ function firstCoverageGap(window,intervals) {
   return from<window.end ? {from,to:window.end} : undefined;
 }
 function ensureHourlyCoverage(schedule) {
+  if (generalServicesOnly(schedule.people)) return;
   return ensureHourlyRoleCoverage(schedule,'Caixa') ?? ensureHourlyRoleCoverage(schedule,'Balconista');
 }
 function ensureHourlyRoleCoverage(schedule,role) {
@@ -4859,7 +4870,8 @@ function render() {
   const hasWhatsapp = hasWhatsappTeam(result);
   const hasPharmacist = people.some(person => person.role===pharmacistRole ||
     dates.some(day => person.roleOverrides?.[day.iso]===pharmacistRole));
-  const footerRoles = ['Balconista','WhatsApp','Caixa'];
+  const servicesOnly = generalServicesOnly(people);
+  const footerRoles = servicesOnly ? [] : ['Balconista','WhatsApp','Caixa'];
   for (const role of footerRoles) {
     if (role === 'WhatsApp' && !hasWhatsapp) continue;
     const label = teamRoles.find(([value]) => value===role)[1];
@@ -4876,8 +4888,12 @@ function render() {
       addFooterCount('Farmacêuticos(as) trabalhando',pharmacyCounts);
     }
   }
-  addFooterCount('Caixas trabalhando',workersByDate.map((workers,d) => workers.filter(person => dailyRole(person,dates[d].date) === 'Caixa').length),'shift-count-total');
-  addFooterCount('Balconistas trabalhando',workersByDate.map((workers,d) => workers.filter(person => dailyRole(person,dates[d].date) === 'Balconista').length),'shift-count-total');
+  if (servicesOnly) {
+    addFooterCount('Serviços gerais trabalhando',workersByDate.map(workers => workers.length),'shift-count-total');
+  } else {
+    addFooterCount('Caixas trabalhando',workersByDate.map((workers,d) => workers.filter(person => dailyRole(person,dates[d].date) === 'Caixa').length),'shift-count-total');
+    addFooterCount('Balconistas trabalhando',workersByDate.map((workers,d) => workers.filter(person => dailyRole(person,dates[d].date) === 'Balconista').length),'shift-count-total');
+  }
   if (hasWhatsapp) addFooterCount('WhatsApp trabalhando',workersByDate.map((workers,d) => workers.filter(person => dailyRole(person,dates[d].date) === 'WhatsApp').length),'shift-count-total');
   if (people.some(person => person.role===deliveryRole || person.role===outsourcedDeliveryRole || coversRole(person,deliveryRole) ||
       dates.some(day => person.roleOverrides?.[day.iso]===deliveryRole))) {
@@ -4886,17 +4902,18 @@ function render() {
     );
     addFooterCount('Entregadores trabalhando',deliveryCounts,'shift-count-total');
   }
-  for (const [role,label] of [['Balconista','Balconistas'],['Caixa','Caixas']]) {
+  for (const role of servicesOnly ? [] : ['Balconista','Caixa']) {
+    const label = teamRoles.find(([value]) => value===role)[1];
     const gaps = dates.map((day,i) => coverageShortages(result,day,workersByDate[i],role));
     if (gaps.some(Boolean)) addFooterCount('Desfalque · '+label,gaps,'coverage-alert');
   }
   colorDayColumns(table,dates,marked);
   byId('grid').replaceChildren(table);
-  const counts = [
-    [people.length,'funcionário','funcionários'],
+  const counts = [[people.length,'funcionário','funcionários']];
+  if (!servicesOnly) counts.push(
     [people.filter(person => person.role === 'Balconista').length,'balconista','balconistas'],
     [cash.length,'caixa','caixas']
-  ];
+  );
   if (whatsappCount) counts.push([whatsappCount,'atendente de WhatsApp','atendentes de WhatsApp']);
   if (pharmacistCount) counts.push([pharmacistCount,'farmacêutico(a)','farmacêuticos(as)']);
   const labels = counts.map(([count,singular,plural]) => count+' '+(count===1 ? singular : plural));
