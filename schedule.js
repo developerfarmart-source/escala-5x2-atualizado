@@ -2434,7 +2434,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=servicos-gerais');
+    const worker = new Worker('schedule.js?v=horarios-servicos-gerais');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -3228,7 +3228,7 @@ function formatDate(iso, shortYear = false) {
 function shiftHoursKey(shift,role) {
   if (role===pharmacistRole) return pharmacistRole;
   return role && (shift===shifts[2] || (role==='Caixa' && shift===shifts[1]) ||
-    (role===deliveryRole && shifts.slice(0,3).includes(shift)))
+    ([deliveryRole,generalServicesRole].includes(role) && shifts.slice(0,3).includes(shift)))
     ? shift+' — '+role : shift;
 }
 function shiftHoursConfig(shift,role) {
@@ -3346,6 +3346,7 @@ function setupShiftHours() {
     ...[...shifts.slice(0,2),exceptionalShift].map(shift => [shift,{shift}]),
     ...teamRoles.filter(([role]) => role!==pharmacistRole && role!==deliveryRole && role!==outsourcedDeliveryRole)
       .map(([role]) => [shiftHoursKey(shifts[2],role),{shift:shifts[2],role}]),
+    ...shifts.slice(0,2).map(shift => [shiftHoursKey(shift,generalServicesRole),{shift,role:generalServicesRole}]),
     [shiftHoursKey(shifts[1],'Caixa'),{shift:shifts[1],role:'Caixa'}],
     [pharmacistRole,{role:pharmacistRole}],
     ...shifts.slice(0,3).map(shift => [shiftHoursKey(shift,deliveryRole),{shift,role:deliveryRole}])
