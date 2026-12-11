@@ -1208,6 +1208,9 @@ function enforceRoleCoverage(people,available,groups,dates,role,mode,allowShorta
     : continuousRoleDay(date,role) || (role==='Balconista' && count===1 && clerkRecommendation(date)) ? undefined : whatsapp ? whatsappShiftTargets(count)
     : role==='Balconista' && !allowShortage ? clerkTargetsForDate(date,count) : undefined;
   const specialDays = dates.flatMap(({date,iso}) => {
+    // The weekly holiday pass can combine regular rest, holiday rest and actual cash relief.
+    if (role==='Balconista' && holidays.has(iso) && staggeredLunchDay(date) &&
+        people.some(person => person.reliefRole==='Caixa' && person.role!=='Caixa')) return [];
     if (!openDay({date,iso})) return [];
     const special = requiredCashShifts(date,mode);
     const strictSunday = role==='Balconista' && clerkSunday(date,mode);
@@ -2385,7 +2388,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=reorder-tabs');
+    const worker = new Worker('schedule.js?v=folguista-feriado-reduzido');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -3418,10 +3421,7 @@ function noEligibleShift(person,day) {
   return Error('Em '+formatDate(day.iso)+', '+person.name+' está sem um turno disponível. Confira as restrições de cobertura nos ajustes do funcionário.');
 }
 function roleOnDate(person,iso) {
-  const override = person.roleOverrides?.[iso];
-  if (override) return override;
-  const date = Date.parse(iso+'T00:00:00Z');
-  return cashReliefOnReducedDay(person,date) ? 'Caixa' : person.role;
+  return person.roleOverrides?.[iso] ?? person.role;
 }
 function assignDailyShifts(schedule) {
   const dailyShifts = new Map();
