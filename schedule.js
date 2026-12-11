@@ -974,6 +974,9 @@ function rotatingRestPatterns(patterns) {
 function alternatesSundays(days) {
   return days[6] !== days[13] && days[6] === days[20];
 }
+function preferFirstRest(weekday) {
+  return weekday<6 && weekday!==4;
+}
 function coverageBuckets(person) {
   return [
     ['Equipe',1],
@@ -1039,7 +1042,8 @@ function balanceDaysOff(people,available,groups,dates,mode) {
         }
         const clerksWorking = clerkSize-(counts.get('Função:Balconista')?.[d] ?? 0);
         const closingPenalty = person.role==='Balconista' && closingSundays.has(d) && clerksWorking<=4 ? 250 : 0;
-        return coverage + offInGroup*100 + (dailyImpact.get(person)[d%7] ?? 0) + whatsappPenalty + closingPenalty;
+        const firstRest = preferFirstRest(d%7) && counts.get('Equipe')[d]===0 ? -45 : 0;
+        return coverage + firstRest + offInGroup*100 + (dailyImpact.get(person)[d%7] ?? 0) + whatsappPenalty + closingPenalty;
       });
       const cost = days => days.reduce((sum,off,d) => off ? sum+weights[d] : sum,40*adjacentRestDays(days));
       let best = current;
@@ -1491,7 +1495,8 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
     throw new CashCoverageError('A cobertura de caixas entre '+formatDate(cashConflict[0].iso)+' e '+formatDate(cashConflict[2].iso)+' exige mais escalações do que o limite de dois feriados seguidos por pessoa permite.');
   }
   const restricted = new Set(groups.flatMap(group => group.members));
-  const cost = days => days.reduce((sum,off,d) => sum + (off ? totalOff[d] : 0),0);
+  const cost = days => days.reduce((sum,off,d) =>
+    sum+(off ? totalOff[d]-Number(preferFirstRest(d%7) && totalOff[d]===0) : 0),0);
 
   const referenceSundays = new Map(people.map(person => [person,dates.filter(day =>
     day.label==='Dom' && /^(T|F|FA)$/.test(person.referenceDays?.[day.iso] ?? ''))]));
@@ -2410,7 +2415,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=dias-individuais-sem-folga');
+    const worker = new Worker('schedule.js?v=preferencia-sexta-sem-folga');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -2828,8 +2833,13 @@ function applyWeeklyHolidayRules(schedule,repairWeeks = new Map()) {
         const count = 2-fixed.length-required.length;
         const pairs = count===0 ? [[]] : count===1 ? choices.map(date => [date]) : count===2
           ? choices.flatMap((date,i) => choices.slice(i+1).map(other => [date,other])) : [];
+        const preferredRestDates = new Set(choices.filter(date => preferFirstRest(cycleDay(date)%7) &&
+          !effectiveBusinessHours(cycleDay(date)%7,date).closed &&
+          !people.some(other => other!==person && !onLeave(other,isoDate(date)) && regularOffOn(other,date))));
+        const preferredRestCount = pattern => pattern.filter(date => preferredRestDates.has(date)).length;
         const patterns = pairs.map(pair => [...required,...pair]).sort((a,b) =>
           referenceRestCost(person,a,editable)-referenceRestCost(person,b,editable) ||
+          preferredRestCount(b)-preferredRestCount(a) ||
           Number(hasAdjacentWeeklyRest(person,a,sunday,first))-Number(hasAdjacentWeeklyRest(person,b,sunday,first)) ||
           repeatedWeeklyRest(person,a,first)-repeatedWeeklyRest(person,b,first) ||
           b.filter(date => person.days[cycleDay(date)]).length-a.filter(date => person.days[cycleDay(date)]).length
@@ -3105,7 +3115,8 @@ function planCompensations(schedule) {
         },0);
         const reference = person.referenceDays?.[isoDate(date)];
         const referenceCost = reference==='FC:'+holiday ? -1000 : reference==='T' ? 1000 : 0;
-        const cost = referenceCost + coverage + 100*alreadyOff + whatsappPenalty;
+        const firstRest = coverage===0 && preferFirstRest(cycleDay(date)%7) ? -1 : 0;
+        const cost = referenceCost + coverage + firstRest + 100*alreadyOff + whatsappPenalty;
         if (cost < bestCost) {
           assigned = date;
           bestCost = cost;
