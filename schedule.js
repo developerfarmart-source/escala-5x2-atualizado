@@ -864,11 +864,15 @@ function restrictedGroups(people,allowClerkCoverRest = false) {
   const cashiers = people.filter(person => person.role==='Caixa');
   return [
     {label:'Caixa',limit:1,members:cashiers},
-    ...shifts.slice(0,3).map(shift => ({
-      label:'Balconista — '+shift,
-      limit:shift === shifts[1] || (allowClerkCoverRest && shift === shifts[0]) ? 2 : 1,
-      members:people.filter(person => person.role === 'Balconista' && person.shift === shift)
-    }))
+    ...shifts.slice(0,3).map(shift => {
+      const members = people.filter(person => person.role === 'Balconista' &&
+        classifiedShift(person.shift,undefined,person.role) === shift);
+      return {
+        label:'Balconista — '+shift,
+        limit:members.length>=4 || shift===shifts[1] || (allowClerkCoverRest && shift===shifts[0]) ? 2 : 1,
+        members
+      };
+    })
   ];
 }
 function schedules(mode,flexSunday = false,workEverySunday = false,thirdSunday = false) {
@@ -1866,7 +1870,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
 }
 function updateRule() {
   byId('rule').textContent = byId('mode').value === 'rotate'
-    ? 'Cinco dias de trabalho e duas folgas por semana (dom–sáb). O gerador prioriza folgas separadas por dias de trabalho, respeitando o limite de cinco dias seguidos de trabalho. Em dias configurados com horário reduzido, o limite de folgas simultâneas por turno é desconsiderado. As opções individuais permitem trabalhar até dois ou três domingos seguidos quando necessário. Se os domingos do período estiverem com horário reduzido, o gerador também poderá escalar até dois domingos seguidos. No WhatsApp, essa exceção pode ser usada para manter a cobertura mínima.'
+    ? 'Cinco dias de trabalho e duas folgas por semana (dom–sáb). O gerador prioriza folgas separadas por dias de trabalho, respeitando o limite de cinco dias seguidos de trabalho. Com quatro ou mais balconistas no mesmo turno, até dois podem folgar por dia, respeitando a cobertura. Em dias configurados com horário reduzido, o limite de folgas simultâneas por turno é desconsiderado. As opções individuais permitem trabalhar até dois ou três domingos seguidos quando necessário. Se os domingos do período estiverem com horário reduzido, o gerador também poderá escalar até dois domingos seguidos. No WhatsApp, essa exceção pode ser usada para manter a cobertura mínima.'
     : 'Toda a equipe folga aos domingos, inclusive quando for feriado. Cada pessoa tem mais uma folga entre segunda e sábado.';
 }
 function holidaysInRange(start,end) {
@@ -2525,9 +2529,10 @@ function computeSchedule(schedule) {
       person.history = Object.fromEntries(entries.filter(([iso]) => iso<schedule.start));
     }
   }
+  const openingClerkCount = restrictedGroups(schedule.people)[1].members.length;
   const canCoverAdditionalRest = schedule.people.some(person =>
     person.role==='Balconista' && person.shift===shifts[2]) &&
-    schedule.people.filter(person => person.role==='Balconista' && person.shift===shifts[0]).length>=2;
+    openingClerkCount>=2 && openingClerkCount<4;
   function trySchedule() {
     try {
       prepareSchedule(schedule);
@@ -2556,7 +2561,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=pdf-semanal-v1');
+    const worker = new Worker('schedule.js?v=folgas-balconistas-v1');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -2630,7 +2635,8 @@ async function generateSchedule(cancel) {
 }
 function limitedRestTeam(people) {
   const staff = people.filter(person => person.role==='Caixa' || person.role==='Balconista');
-  return staff.length<=5 ? staff : [];
+  const hasLargeClerkShift = restrictedGroups(staff).some(group => group.label.startsWith('Balconista') && group.members.length>=4);
+  return staff.length<=5 && !hasLargeClerkShift ? staff : [];
 }
 function smallTeamRestLimitApplies(date) {
   const weekday = cycleDay(date)%7;
@@ -4491,7 +4497,8 @@ function clerkRestCoverageConflict(schedule) {
   if (!schedule.allowClerkCoverRest) return;
   const [opening,,intermediate] = shifts;
   const clerks = schedule.people.filter(person => person.role==='Balconista');
-  const openingStaff = clerks.filter(person => person.shift===opening);
+  const openingStaff = clerks.filter(person => classifiedShift(person.shift,undefined,person.role)===opening);
+  if (openingStaff.length>=4) return;
   const relief = clerks.filter(person => person.shift===intermediate);
   return schedule.dates.find(day => {
     if (effectiveBusinessHours(cycleDay(day.date)%7,day.date).closed || openingStaff.filter(person =>
