@@ -2513,7 +2513,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=prioridade-folga-agendada-v2');
+    const worker = new Worker('schedule.js?v=turno-excepcional-7h-v1');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -3427,6 +3427,13 @@ function workIntervals({periods,lunch}) {
   const [leave,back] = lunch.map(offset);
   return blocks.flatMap(([from,to]) => [[from,Math.min(to,leave)],[Math.max(from,back),to]])
     .filter(([from,to]) => to>from).map(([from,to]) => [origin+from,origin+to]);
+}
+// Keep the configured exceptional timetable; classify by the actual opening hour only for display and counts.
+function classifiedShift(shift,date,role,schedule,person,timing) {
+  if (role===pharmacistRole) return pharmacistRole;
+  if (shift!==exceptionalShift) return shift;
+  const actual = timing ?? shiftDayTiming(shift,date,role,schedule,person);
+  return workIntervals(actual)[0]?.[0]===420 ? shifts[0] : shift;
 }
 function shiftHoursLabel(shift,date,role,schedule,person) {
   const timing = shiftDayTiming(shift,date,role,schedule,person);
@@ -4515,7 +4522,8 @@ function coverageShortages(schedule,day,workers,role) {
   }
   const targets = (role==='Balconista' ? clerkTargetsForDate(day.date,expected) : counterShiftTargets(expected)) ?? [];
   const gaps = shifts.slice(0,3).flatMap((shift,i) => {
-    const missing = (targets[i] ?? 0)-staff.filter(person => (assigned?.get(person) ?? person.shift) === shift).length;
+    const missing = (targets[i] ?? 0)-staff.filter(person =>
+      classifiedShift(assigned?.get(person) ?? person.shift,day.date,role,schedule,person)===shift).length;
     return missing>0 ? [shift+': faltam '+missing] : [];
   });
   if (role==='Balconista') {
@@ -4535,7 +4543,8 @@ function scaleDisplayGroups(people) {
   ];
   return sections.flatMap(({title,role,before,after}) => {
     const subgroups = shiftOrder.map(shift => ({
-      title:shift,role,shift,members:people.filter(person => person.role===role && person.shift===shift)
+      title:shift,role,shift,members:people.filter(person => person.role===role &&
+        classifiedShift(person.shift,undefined,role)===shift)
     }));
     if (before) subgroups.unshift({...before,members:people.filter(person => person.role===before.role)});
     if (after) subgroups.push({...after,members:people.filter(person => person.role===after.role)});
@@ -4868,7 +4877,8 @@ function render() {
     const label = document.createElement('th');
     label.scope = section ? 'rowgroup' : 'row';
     label.textContent = title;
-    const hours = shift ? shiftHoursLabel(shift,undefined,role) : '';
+    const groupHours = shift ? [...new Set(members.map(person => shiftHoursLabel(person.shift,undefined,role)))]: [];
+    const hours = groupHours.length===1 ? groupHours[0] : '';
     if (hours) {
       const time = document.createElement('span');
       time.className = 'shift-time-label';
@@ -4910,7 +4920,7 @@ function render() {
         const roleWorked = dailyRole(person,date.date);
         const timing = off ? null : shiftDayTiming(effectiveShift,date.date,roleWorked,result,person);
         if (!off) {
-          const assigned = roleWorked===pharmacistRole ? pharmacistRole : effectiveShift;
+          const assigned = classifiedShift(effectiveShift,date.date,roleWorked,result,person,timing);
           const hours = shiftHoursLabel(effectiveShift,date.date,roleWorked,result,person) || 'Horário não cadastrado';
           cell.className = 'weekend-shift';
           cell.setAttribute('aria-label','Trabalho no '+assigned+(hours ? ', '+hours : ''));
@@ -4986,7 +4996,8 @@ function render() {
     const label = teamRoles.find(([value]) => value===role)[1];
     [...shifts.slice(0,3),exceptionalShift].forEach((shift,i) => {
       const counts = workersByDate.map((workers,d) => workers.filter(person =>
-        dailyRole(person,dates[d].date) === role && (dailyAssignment(person,dates[d].date) ?? person.shift) === shift
+        dailyRole(person,dates[d].date) === role &&
+        classifiedShift(dailyAssignment(person,dates[d].date) ?? person.shift,dates[d].date,role,result,person)===shift
       ).length);
       if (shift!==exceptionalShift || counts.some(Boolean)) addFooterCount(label+' · '+shift,counts,i===0 ? 'shift-count-start' : '');
     });
@@ -5078,7 +5089,7 @@ function scheduleDayDescription(schedule,person,day,includeRole = false) {
     const roleWorked = coverage?.role ?? person.role;
     const hideShiftLabel = person.role===generalServicesRole ||
       reducedClerkHours(effectiveBusinessHours(cycleDay(day.date)%7,day.date)) || staggeredLunchDay(day.date);
-    const label = roleWorked===pharmacistRole ? pharmacistRole : hideShiftLabel ? '' : shift;
+    const label = roleWorked===pharmacistRole ? pharmacistRole : hideShiftLabel ? '' : classifiedShift(shift,day.date,roleWorked,schedule,person);
     const rolePrefix = includeRole && person.role!==label ? person.role+' · ' : '';
     description = rolePrefix+(label ? label+'  |  ' : '')+
       (shiftHoursLabel(shift,day.date,roleWorked,schedule,person) || 'Horário não cadastrado');
@@ -5552,8 +5563,8 @@ function download() {
       const roleWorked = coverage?.role ?? person.role;
       const timing = offOn(person,d.date) ? null : shiftDayTiming(effectiveShift,d.date,roleWorked,result,person);
       if (timing) return [
-        'T', roleWorked===pharmacistRole ? pharmacistRole : effectiveShift, roleWorked!==pharmacistRole && person.shiftOverrides?.[d.iso]===effectiveShift ? 'Turno definido' : '',shiftHoursLabel(effectiveShift,d.date,roleWorked,result,person) || 'Horário não cadastrado',
-        shiftAdjustmentNote(timing),coverage ? coverage.manual ? 'Apoio em '+coverage.role : 'Cobre '+coverage.role+' — '+coverage.name : '',coverageSupportLabel(result,person,d.date)
+        'T', classifiedShift(effectiveShift,d.date,roleWorked,result,person,timing), roleWorked!==pharmacistRole && person.shiftOverrides?.[d.iso]===effectiveShift ? 'Turno definido' : '',shiftHoursLabel(effectiveShift,d.date,roleWorked,result,person) || 'Horário não cadastrado',
+        shiftAdjustmentNote(timing),effectiveShift===exceptionalShift && classifiedShift(effectiveShift,d.date,roleWorked,result,person,timing)===shifts[0] ? 'Origem: Turno excepcional' : '',coverage ? coverage.manual ? 'Apoio em '+coverage.role : 'Cobre '+coverage.role+' — '+coverage.name : '',coverageSupportLabel(result,person,d.date)
       ].filter(Boolean).join(' · ');
       const holiday = person.compensations.get(d.date);
       if (pendingRestOn(person,d.iso)) return 'FP — folga pendente';
@@ -5652,7 +5663,8 @@ function readPreviousSchedule(text) {
       return [[iso,origin ? 'FC:'+origin : mark === 'FO' ? 'FA' : mark]];
     }));
     const historyShifts = Object.fromEntries(columns.flatMap(({iso,index}) => {
-      const shift = currentShiftLabel(row[index]?.split(' · ')[1]);
+      const entries = row[index]?.split(' · ') ?? [];
+      const shift = currentShiftLabel(entries.includes('Origem: Turno excepcional') ? exceptionalShift : entries[1]);
       return history[iso]==='T' && shifts.slice(0,3).includes(shift) ? [[iso,shift]] : [];
     }));
     const sundays = Object.entries(history).filter(([iso]) => cycleDay(Date.parse(iso))%7===6);
