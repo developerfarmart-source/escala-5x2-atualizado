@@ -2702,7 +2702,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:49},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:50},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2827,7 +2827,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=domingo-reduzido-v1');
+    const worker = new Worker('schedule.js?v=balconistas-3-3-v1');
     const deadline=setTimeout(()=>{
       finish();
       reject(Error('O gerador atingiu o limite de 45 segundos sem encontrar uma escala válida. Confira as quantidades exigidas, o histórico e as folgas fixas ou reduza o período. Nenhuma regra foi ignorada.'));
@@ -3161,6 +3161,7 @@ function prepareSchedule(schedule) {
       throw new CoverageError('Em '+formatDate(day.iso,true)+', não foi possível manter o turno excepcional de '+person.name+' e a cobertura necessária. Confira as opções de fim de semana e os turnos definidos.');
     }
   }
+  balanceThreeTwoClerks(schedule);
   assignCoverageSupport(schedule);
   result = schedule;
 }
@@ -5162,6 +5163,36 @@ function reinforceClerkClosing(schedule) {
         else assigned.set(person,original);
       }
       if (before.at(-1).count===2) break;
+    }
+  }
+}
+// Once all mandatory assignments and coverage checks are complete, give
+// closing a third clerk when opening has three and an intermediate is available.
+function balanceThreeTwoClerks(schedule) {
+  const [opening,closing,intermediate]=shifts;
+  for (const day of schedule.dates) {
+    const window=coverageWindow(day);
+    if (!window || continuousRoleDay(day.date,'Balconista')) continue;
+    const assigned=schedule.dailyShifts.get(day.date) ?? new Map();
+    const workers=schedule.people.filter(person=>!offOn(person,day.date) &&
+      (coverageFor(schedule,person,day.date)?.role ?? roleOnDate(person,day.iso))==='Balconista');
+    const current=person=>assigned.get(person) ?? person.shift;
+    const slot=person=>staffingShift(current(person),day.date,'Balconista');
+    if (workers.filter(person=>slot(person)===opening).length!==3 ||
+        workers.filter(person=>slot(person)===closing).length!==2) continue;
+    const candidates=workers.filter(person=>current(person)===intermediate &&
+      !person.shiftOverrides?.[day.iso] && !coverageFor(schedule,person,day.date) &&
+      !usesExceptionalShift(person,day.date) && !person.blockedShifts?.includes(closing) &&
+      canCoverShift(person,closing,day.date)).sort((a,b)=>
+      (shiftPreferenceScore(b,closing)-shiftPreferenceScore(b,intermediate))-
+      (shiftPreferenceScore(a,closing)-shiftPreferenceScore(a,intermediate)));
+    for (const person of candidates) {
+      const original=assigned.get(person);
+      assigned.set(person,closing);
+      schedule.dailyShifts.set(day.date,assigned);
+      const gap=firstCoverageGap(window,workers.flatMap(worker=>coverageIntervals(schedule,worker,day,'Balconista',window)));
+      if (!gap && !sundayClerkConflict({...schedule,dates:[day]})) break;
+      if (original===undefined) assigned.delete(person); else assigned.set(person,original);
     }
   }
 }
