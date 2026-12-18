@@ -2556,7 +2556,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=domingo-e-feriados-v1');
+    const worker = new Worker('schedule.js?v=pdf-semanal-v1');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -5262,11 +5262,11 @@ function assemblePdf(pages,width,height) {
   pdf += offsets.map(offset => String(offset).padStart(10,'0')+' 00000 n \n').join('');
   return pdf+'trailer\n<< /Size '+(objects.length+1)+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
 }
-function pdfTablePage(title,subtitle,width,height,headers,columnWidths,rows,rowHeight) {
+function pdfTablePage(title,subtitle,width,height,headers,columnWidths,rows,rowHeight,compact=false) {
   const commands = [];
   const margin = 24;
   const canvas = document.createElement('canvas').getContext('2d');
-  function text(value,x,y,size,width,bold=false,lines=1) {
+  function text(value,x,y,size,width,bold=false,lines=1,lineGap=2) {
     const measure = value => {
       if (!canvas) return Array.from(value).length*size*.55;
       canvas.font = (bold ? 'bold ' : '')+size+'px Arial, sans-serif';
@@ -5277,7 +5277,7 @@ function pdfTablePage(title,subtitle,width,height,headers,columnWidths,rows,rowH
     visible.forEach((line,index) => {
       const scale = Math.min(100,width*100/Math.max(1,measure(line)));
       commands.push('0.09 0.18 0.16 rg BT /'+(bold?'F2':'F1')+' '+size+' Tf '+scale.toFixed(3)+
-        ' Tz 1 0 0 1 '+x.toFixed(2)+' '+(y-index*(size+2)).toFixed(2)+' Tm <'+pdfText(line)+'> Tj ET');
+        ' Tz 1 0 0 1 '+x.toFixed(2)+' '+(y-index*(size+lineGap)).toFixed(2)+' Tm <'+pdfText(line)+'> Tj ET');
     });
   }
   text(title,margin,height-34,17,width-2*margin,true);
@@ -5289,8 +5289,11 @@ function pdfTablePage(title,subtitle,width,height,headers,columnWidths,rows,rowH
       const color = cell.color ?? (heading ? '0.88 0.93 0.90' : '1 1 1');
       commands.push(color+' rg '+x.toFixed(2)+' '+(top-depth)+' '+w.toFixed(2)+' '+depth+' re f');
       commands.push('0.84 0.89 0.86 RG 0.4 w '+x.toFixed(2)+' '+(top-depth)+' '+w.toFixed(2)+' '+depth+' re S');
-      const size = heading ? 9 : Math.min(8,depth-4);
-      text(cell.text,x+5,top-Math.min(12,depth-2),size,w-10,heading||index===0,Math.floor((depth-2)/10));
+      const size = heading ? 9 : compact ? Math.min(7.5,Math.max(.5,(depth-3)/2.4)) : Math.min(8,depth-4);
+      const baseline = compact ? Math.min(depth-1,size+1.5) : Math.min(12,depth-2);
+      const lineGap = compact ? 1 : 2;
+      const lines = compact ? Math.max(1,1+Math.floor((depth-baseline-1.5)/(size+lineGap))) : Math.floor((depth-2)/10);
+      text(cell.text,x+5,top-baseline,size,w-10,heading||index===0,lines,lineGap);
       x += w;
     }
   }
@@ -5298,31 +5301,36 @@ function pdfTablePage(title,subtitle,width,height,headers,columnWidths,rows,rowH
   rows.forEach((cells,index) => row(cells,height-88-index*rowHeight,rowHeight,false));
   return commands;
 }
+// Each calendar week starts on Sunday, even if the selected period starts midweek.
+function exportScheduleWeeks(dates) {
+  const weeks = new Map();
+  for (const day of dates) {
+    const sunday = sundayWeekStart(day.date);
+    if (!weeks.has(sunday)) weeks.set(sunday,[]);
+    weeks.get(sunday).push(day);
+  }
+  return [...weeks.values()];
+}
 function makeVisualSchedulePdf(schedule) {
   const width = 842;
+  const height = 595;
   const pages = [];
   const people = scaleDisplayGroups(schedule.people).flatMap(({members}) =>
     members.slice().sort((a,b) => a.name.localeCompare(b.name,'pt-BR',{numeric:true})));
-  const singlePage = schedule.dates.length<=10;
-  const height = singlePage ? Math.max(595,112+12*people.length) : 595;
-  const daysPerPage = singlePage ? 10 : 7;
-  const peoplePerPage = singlePage ? Math.max(1,people.length) : 9;
-  const rowHeight = singlePage ? Math.min(52,Math.floor((height-112)/peoplePerPage)) : 52;
-  for (let dayIndex=0;dayIndex<schedule.dates.length;dayIndex+=daysPerPage) {
-    const dates = schedule.dates.slice(dayIndex,dayIndex+daysPerPage);
+  // Keep the complete team together on one A4 landscape sheet per calendar week.
+  const rowHeight = Math.min(52,(height-112)/Math.max(1,people.length));
+  for (const dates of exportScheduleWeeks(schedule.dates)) {
     const colors = dates.map(day => schedule.holidays.has(day.iso) ? '0.99 0.88 0.88'
       : day.label==='Sáb' ? '0.89 0.94 0.99' : day.label==='Dom' ? '1 0.96 0.81' : undefined);
     const headers = [{text:'Funcionário'},...dates.map((day,index) =>
       ({text:formatDate(day.iso,true)+' · '+day.label,color:colors[index]}))];
     const widths = [138,...dates.map(() => (width-48-138)/dates.length)];
-    for (let personIndex=0;personIndex<people.length;personIndex+=peoplePerPage) {
-      const rows = people.slice(personIndex,personIndex+peoplePerPage).map(person => [
-        {text:person.name+' · '+person.role},
-        ...dates.map((day,index) => ({text:scheduleDayDescription(schedule,person,day,false),color:colors[index]}))
-      ]);
-      pages.push(pdfTablePage(activeTab.name+' · Grade',
-        formatDate(dates[0].iso,true)+' a '+formatDate(dates.at(-1).iso,true),width,height,headers,widths,rows,rowHeight));
-    }
+    const rows = people.map(person => [
+      {text:person.name+' · '+person.role},
+      ...dates.map((day,index) => ({text:scheduleDayDescription(schedule,person,day,false),color:colors[index]}))
+    ]);
+    pages.push(pdfTablePage(activeTab.name+' · Grade',
+      formatDate(dates[0].iso,true)+' a '+formatDate(dates.at(-1).iso,true),width,height,headers,widths,rows,rowHeight,true));
   }
   return assemblePdf(pages,width,height);
 }
