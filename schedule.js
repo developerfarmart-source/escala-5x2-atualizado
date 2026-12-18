@@ -2759,7 +2759,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=caixa-turnos-v1');
+    const worker = new Worker('schedule.js?v=independencia-geracao-v1');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -2974,6 +2974,19 @@ function prepareSchedule(schedule) {
         (requestedFixedRestOn(person,day.date) && displacedFixedRests(person,day.date).includes(day.date)))) {
       repairWeeks.set(sundayWeekStart(day.date),new CoverageError('Em '+formatDate(day.iso,true)+
         ', não foi possível acomodar a folga agendada com as demais regras de cobertura e descanso.'));
+    }
+  }
+  // With two regular cashiers and counter relief, the two roles share staff.
+  // Solve their weekly rests together (cashiers first) instead of exhaustively
+  // searching an independent clerk distribution before considering relief.
+  // This also checks hourly coverage and all booked/weekend rests before accepting.
+  if (regularSchedule.cashRelief && clerkRecommendations.sunday==='2-2' &&
+      people.some(person=>person.role==='Balconista' && coversRole(person,'Caixa'))) {
+    for (const day of dates) {
+      const week=sundayWeekStart(day.date);
+      if (!repairWeeks.has(week)) repairWeeks.set(week,new CoverageError(
+        'Não foi possível distribuir as folgas mantendo a cobertura de caixas e balconistas na semana de '+formatDate(isoDate(week),true)+
+        '. Confira as folgas agendadas e a disponibilidade dos folguistas.'));
     }
   }
   while (true) {
