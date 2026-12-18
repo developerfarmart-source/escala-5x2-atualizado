@@ -982,17 +982,26 @@ function scheduledSundayRestPairs(person) {
     .map(iso=>Date.parse(iso)).filter(date=>cycleDay(date)%7===6);
   return [...new Set(dates.flatMap(date=>[date-7*DAY,date]))].sort((a,b)=>a-b);
 }
+// The individual fixed-rest configuration takes precedence over weekend rotation.
+function mandatoryWeekendRestOn(person,date) {
+  const weekday=cycleDay(date)%7;
+  return (weekday>=5 && person.weekendsOff) ||
+    (weekday===6 && person.role===generalServicesRole) || fixedRestOn(person,date);
+}
+function weekendRestExceptionOn(person,date) {
+  return scheduledSundayRest(person,date) || mandatoryWeekendRestOn(person,date);
+}
 function sundayRestPairApplies(person,first,second,mode) {
   if (mode!=='rotate' || person.role===outsourcedDeliveryRole) return false;
   return [first,second].every(date=>cycleDay(date)%7===6 &&
     !effectiveBusinessHours(6,date).closed && !holidayClosed(isoDate(date)) && !onLeave(person,isoDate(date))) &&
-    !scheduledSundayRest(person,first) && !scheduledSundayRest(person,second);
+    !weekendRestExceptionOn(person,first) && !weekendRestExceptionOn(person,second);
 }
 function saturdayRestPairApplies(person,first,second) {
   if (person.role===outsourcedDeliveryRole) return false;
   return [first,second].every(date=>cycleDay(date)%7===5 &&
     !effectiveBusinessHours(5,date).closed && !holidayClosed(isoDate(date)) && !onLeave(person,isoDate(date))) &&
-    !scheduledSundayRest(person,first) && !scheduledSundayRest(person,second);
+    !weekendRestExceptionOn(person,first) && !weekendRestExceptionOn(person,second);
 }
 function weekendRestPairApplies(person,first,second,mode) {
   return saturdayRestPairApplies(person,first,second) || sundayRestPairApplies(person,first,second,mode);
@@ -1033,7 +1042,7 @@ function weekendRestError(conflict) {
   const name=saturday?'sábados':'domingos';
   const error=new CoverageError(conflict.person.name+' ficaria de folga em dois '+name+' consecutivos ('+
     formatDate(isoDate(conflict.previous),true)+' e '+formatDate(conflict.day.iso,true)+
-    '). Isso só é permitido se pelo menos um dos '+name+' for uma folga agendada. Confira as folgas fixas, o CSV anterior e as opções de rodízio.');
+    '). Isso só é permitido se pelo menos um dos '+name+' for uma folga agendada ou fixa na configuração individual. Confira o CSV anterior e as opções de rodízio.');
   error.sundayRestRule=!saturday;
   error.saturdayRestRule=saturday;
   return error;
@@ -1241,7 +1250,7 @@ function fixedRestRequiresSundayException(person) {
   return person.fixedOffDays?.includes(6) || person.fixedOffDays?.length===2;
 }
 function fixedRestOverridesSunday(person,pattern=person.days) {
-  return fixedRestRequiresSundayException(person) || (person.fixedOffDays?.length && pattern &&
+  return person.weekendsOff || person.role===generalServicesRole || fixedRestRequiresSundayException(person) || (person.fixedOffDays?.length && pattern &&
     pattern.every((off,day) => day%7!==6 || off===pattern[6]));
 }
 function scheduledRestOn(person,date) {
@@ -2082,8 +2091,8 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
 }
 function updateRule() {
   byId('rule').textContent = byId('mode').value === 'rotate'
-    ? 'Cinco dias de trabalho e duas folgas por semana (dom–sáb). O gerador prioriza folgas separadas por dias de trabalho, respeitando o limite de cinco dias seguidos de trabalho. Com quatro ou mais balconistas no mesmo turno, até dois podem folgar por dia, respeitando a cobertura. Em dias configurados com horário reduzido, o limite de folgas simultâneas por turno é desconsiderado. Não é permitido folgar dois sábados seguidos nem dois domingos seguidos, salvo quando pelo menos um dos dias é uma folga agendada. As opções individuais permitem trabalhar até dois ou três domingos seguidos quando necessário. Se os domingos do período estiverem com horário reduzido, o gerador também poderá escalar até dois domingos seguidos. No WhatsApp, essa exceção pode ser usada para manter a cobertura mínima.'
-    : 'Toda a equipe folga aos domingos, inclusive quando for feriado. Cada pessoa tem mais uma folga entre segunda e sábado. Não é permitido folgar dois sábados seguidos, salvo quando pelo menos um deles é uma folga agendada.';
+    ? 'Cinco dias de trabalho e duas folgas por semana (dom–sáb). O gerador prioriza folgas separadas por dias de trabalho, respeitando o limite de cinco dias seguidos de trabalho. Com quatro ou mais balconistas no mesmo turno, até dois podem folgar por dia, respeitando a cobertura. Em dias configurados com horário reduzido, o limite de folgas simultâneas por turno é desconsiderado. Não é permitido folgar dois sábados seguidos nem dois domingos seguidos, salvo quando pelo menos um dos dias é uma folga agendada ou fixa na configuração individual. As opções individuais permitem trabalhar até dois ou três domingos seguidos quando necessário. Se os domingos do período estiverem com horário reduzido, o gerador também poderá escalar até dois domingos seguidos. No WhatsApp, essa exceção pode ser usada para manter a cobertura mínima.'
+    : 'Toda a equipe folga aos domingos, inclusive quando for feriado. Cada pessoa tem mais uma folga entre segunda e sábado. Não é permitido folgar dois sábados seguidos, salvo quando pelo menos um deles é uma folga agendada ou fixa na configuração individual.';
 }
 function holidaysInRange(start,end) {
   return [...holidays].filter(date => date >= start && date <= end).sort();
@@ -2776,7 +2785,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=itapipoca1-weekday-4-v1');
+    const worker = new Worker('schedule.js?v=folgas-fixas-prioridade-v1');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
