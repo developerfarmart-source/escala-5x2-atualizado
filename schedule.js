@@ -922,8 +922,7 @@ function scheduledSundayRestPatterns(person,options,dates) {
   const last = dates.at(-1).date;
   const sundays = Array.from({length:CYCLE/7},(_,index) => (sundayWeekStart(first)+index*7*DAY));
   const approved = new Set(anchors.map(cycleDay));
-  const weekdaysAllowed = weekdays.slice(0,6).map((_,index) => index)
-    .filter(index => !blockedOffDays.has(index));
+  const weekdaysAllowed = weekdays.slice(0,6).map((_,index) => index);
   const matches = new Map();
   for (const anchor of anchors) {
     const firstSunday = cycleDay(anchor);
@@ -1104,8 +1103,14 @@ function fixedRestOverridesSunday(person,pattern=person.days) {
   return fixedRestRequiresSundayException(person) || (person.fixedOffDays?.length && pattern &&
     pattern.every((off,day) => day%7!==6 || off===pattern[6]));
 }
+function scheduledRestOn(person,date) {
+  return person.markedOff?.has(isoDate(date)) ?? false;
+}
 function personalRestBlocked(person,date) {
-  return person.personalNoOffDays?.includes(cycleDay(date)%7) ?? false;
+  return !scheduledRestOn(person,date) && (person.personalNoOffDays?.includes(cycleDay(date)%7) ?? false);
+}
+function scheduledRestException(person,date) {
+  return scheduledRestOn(person,date) && (allStaffWorkDay(date) || person.personalNoOffDays?.includes(cycleDay(date)%7));
 }
 function allStaffWorkDay(date) {
   return !holidays.has(isoDate(date)) && blockedOffDays.has(cycleDay(date)%7);
@@ -1511,17 +1516,13 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   const cashBackups = people.some(person => person.role !== 'Caixa' && coversRole(person,'Caixa'));
   const cashPool = cashBackups ? people.filter(person => person.role === 'Caixa' || coversRole(person,'Caixa')) : [];
   const reducedSundayFlex = mode === 'rotate' && reducedSundayHoursEnabled(dates);
-  const blockedCycles = new Set(dates.filter(({date}) => allStaffWorkDay(date)).map(({date}) => cycleDay(date)));
-  const respectsBlockedDays = pattern => !pattern.some((off,day) => off && blockedCycles.has(day));
-  const choices = rotatingRestPatterns(schedules(mode)).filter(respectsBlockedDays);
+  const blockedDates = dates.filter(({date}) => allStaffWorkDay(date));
+  const choices = rotatingRestPatterns(schedules(mode));
   const flexChoices = mode === 'rotate' && (reducedSundayFlex || cashBackups || people.some(person => person.flexSunday || person.flexThirdSunday || person.role === 'WhatsApp'))
-    ? rotatingRestPatterns(schedules(mode,true)).filter(respectsBlockedDays)
+    ? rotatingRestPatterns(schedules(mode,true))
     : [];
   const thirdSundayChoices = mode==='rotate' && CYCLE===extendedCycle
-    ? schedules(mode,false,false,true).filter(respectsBlockedDays) : [];
-  if (!choices.length && !flexChoices.length && !thirdSundayChoices.length) {
-    throw Error('Os dias marcados em “Ninguém folga no dia” deixam poucas opções para distribuir duas folgas semanais.');
-  }
+    ? schedules(mode,false,false,true) : [];
   const totalOff = Array(CYCLE).fill(0);
   const groups = servicesOnly ? [] : restrictedGroups(people,allowClerkCoverRest).map(group => cashBackups
     ? group.label==='Caixa' ? {...group,limit:2,members:cashPool}
@@ -1532,7 +1533,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   if (allowSmallTeamShortage) for (const group of groups) if (group.label==='Caixa') group.limit=group.members.length;
   const cashSundayException = allowTwo && !cashRelief && mode === 'rotate' && cashCount === 2;
   const extendedCashRelief = cashBackups && mode==='rotate' && cashCount>2;
-  const cashSundayPatterns = cashSundayException || extendedCashRelief ? rotatingRestPatterns(schedules(mode,false,true)).filter(respectsBlockedDays) : [];
+  const cashSundayPatterns = cashSundayException || extendedCashRelief ? rotatingRestPatterns(schedules(mode,false,true)) : [];
   const cashConflict = holidayRuns.find(run =>
     run.every(day => !day.past) && run.reduce((sum,day) => sum+allowedCashTargets(cashStaffRequirement(day.date,mode,cashRelief) ?? 0,allowTwo || cashRelief).at(-1),0)>2*(cashBackups ? cashPool.length : cashCount)
   );
@@ -1550,20 +1551,20 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   const scheduledSundayExceptions = new Set();
   const restTeam = limitedRestTeam(people);
   const generalServicesPatterns = people.some(person => person.role===generalServicesRole)
-    ? rotatingRestPatterns(schedules('sunday-off')).filter(respectsBlockedDays) : [];
+    ? rotatingRestPatterns(schedules('sunday-off')) : [];
   const fixedSundayChoices = people.some(person => person.fixedOffDays?.length)
-    ? rotatingRestPatterns(schedules('sunday-off')).filter(respectsBlockedDays) : [];
+    ? rotatingRestPatterns(schedules('sunday-off')) : [];
   const fixedWeekdayChoices = people.some(person => person.fixedOffDays?.length && !person.fixedOffDays.includes(6))
-    ? rotatingRestPatterns(schedules('rotate',false,true)).filter(respectsBlockedDays) : [];
+    ? rotatingRestPatterns(schedules('rotate',false,true)) : [];
   const available = new Map(people.map(person => {
     const required = [...(person.markedOff ?? [])].flatMap(iso => {
-      const cycle = cycleDay(Date.parse(iso));
+      const date = Date.parse(iso);
+      const cycle = cycleDay(date);
+      if (scheduledRestException(person,date)) return [];
       if (restTeam.includes(person) && cycle%7!==6 && !allStaffWorkDay(Date.parse(iso))) return [];
       const holidayRestHandledByDate=holidays.has(iso) && (blockedOffDays.has(cycle%7) || (person.role==='Caixa' && cycle%7!==6));
       return holidayRestHandledByDate ? [] : [cycle];
     });
-    const blocked = required.find(day => blockedOffDays.has(day%7) && !(person.weekendsOff && day%7>=5));
-    if (blocked !== undefined) throw Error('A folga agendada de '+person.name+' cai em '+weekdayNames[blocked%7]+', um dia bloqueado para folgas.');
     const cashWithoutSundayOff = cashSundayException && person.role === 'Caixa';
     const workingSundayBackup = extendedCashRelief && person.role!=='Caixa' && coversRole(person,'Caixa');
     const options = person.role===generalServicesRole ? generalServicesPatterns
@@ -1573,7 +1574,9 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
       : person.flexThirdSunday ? [...choices,...flexChoices,...thirdSundayChoices]
       : reducedSundayFlex || person.flexSunday || person.role === 'WhatsApp' || cashPool.includes(person) ? [...choices,...flexChoices] : choices;
     const assignedDays = dates.filter(day => person.shiftOverrides?.[day.iso] || pendingRestOn(person,day.iso)).map(day => cycleDay(day.date));
+    const blockedCycles = new Set(blockedDates.filter(({date}) => !scheduledRestOn(person,date)).map(({date}) => cycleDay(date)));
     const fitsDates = days => required.every(day => days[day]) && assignedDays.every(day => !days[day]) &&
+      !days.some((off,day) => off && blockedCycles.has(day) && !(person.weekendsOff && day%7>=5)) &&
       days.every((off,day) => !person.fixedOffDays?.includes(day%7) || off) &&
       (!person.personalNoOffDays?.length || dates.every(({date,iso}) =>
         holidayClosed(iso) || onLeave(person,iso) || !personalRestBlocked(person,date) || !days[cycleDay(date)]));
@@ -2494,7 +2497,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=folgas-fixas');
+    const worker = new Worker('schedule.js?v=prioridade-folga-agendada');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -2620,14 +2623,14 @@ function prepareSchedule(schedule) {
     const week = Array.from({length:7},(_,index) => day.date+index*DAY);
     if (week.some(date => restTeam.some(person => onLeave(person,isoDate(date))))) continue;
     const capacity = week.reduce((total,date) => total+(smallTeamRestLimitApplies(date) ?
-      Number(!allStaffWorkDay(date)) : restTeam.length),0);
+      Number(!allStaffWorkDay(date) || restTeam.some(person => scheduledRestOn(person,date))) : restTeam.length),0);
     if (capacity<2*restTeam.length) {
       throw Error('Na semana de '+formatDate(day.iso,true)+', não há dias disponíveis para dar duas folgas a cada balconista e caixa com o limite de uma pessoa de folga por dia de expediente.');
     }
   }
   for (const person of regularSchedule.people) for (const {date,iso} of dates) {
     if (!personalRestBlocked(person,date) || holidayClosed(iso) || onLeave(person,iso)) continue;
-    if (person.markedOff?.has(iso) || (person.weekendsOff && cycleDay(date)%7===5) || pharmacistHolidayOff(person,iso)) {
+    if ((person.weekendsOff && cycleDay(date)%7===5) || pharmacistHolidayOff(person,iso)) {
       throw Error('Em '+formatDate(iso,true)+', a folga de '+person.name+' conflita com a opção “Não folga nos dias”.');
     }
   }
@@ -2694,6 +2697,13 @@ function prepareSchedule(schedule) {
   }
   if (regularSchedule.people.length) allocate(regularSchedule.people,mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest,allowSmallTeamShortage);
   const repairWeeks = new Map();
+  for (const day of dates) {
+    if (regularSchedule.people.some(person => scheduledRestException(person,day.date) &&
+        !holidayClosed(day.iso) && !onLeave(person,day.iso) && !regularOffOn(person,day.date))) {
+      repairWeeks.set(sundayWeekStart(day.date),new CoverageError('Em '+formatDate(day.iso,true)+
+        ', não foi possível acomodar a folga agendada com as demais regras de cobertura e descanso.'));
+    }
+  }
   while (true) {
     for (const person of people) person.compensations = new Map();
     applyWeeklyHolidayRules(regularSchedule,repairWeeks,reservedRest);
@@ -2720,7 +2730,7 @@ function prepareSchedule(schedule) {
       return working<minimum || working>limit;
     });
     const clerkConflict = sundayClerkConflict(schedule);
-    const unplacedBooking = dates.find(({date,iso}) => restTeam.some(person =>
+    const unplacedBooking = dates.find(({date,iso}) => people.some(person =>
       person.markedOff?.has(iso) && !offOn(person,date)));
     const teamRestConflict = dates.find(({date,iso}) => smallTeamRestLimitApplies(date) &&
       restTeam.filter(person => !onLeave(person,iso) && offOn(person,date)).length>1);
