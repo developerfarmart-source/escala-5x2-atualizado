@@ -1093,8 +1093,24 @@ function balanceDaysOff(people,available,groups,dates,mode) {
 function sundayOff(mode,cycle) {
   return mode === 'sunday-off' && cycle%7 === 6;
 }
-function fixedRestOn(person,date) {
+function requestedFixedRestOn(person,date) {
   return person.fixedOffDays?.includes(cycleDay(date)%7) ?? false;
+}
+// Scheduled days take the two regular rest slots before recurring fixed days.
+// A weekday holiday that was explicitly booked remains an extra holiday rest,
+// as in the existing weekly holiday rules; a fixed day on a holiday counts normally.
+function displacedFixedRests(person,date) {
+  if (!person.fixedOffDays?.length || !person.markedOff?.size) return [];
+  const sunday = sundayWeekStart(date);
+  const week = Array.from({length:7},(_,index) => sunday+index*DAY);
+  const fixed = week.filter(day => requestedFixedRestOn(person,day));
+  const booked = week.filter(day => scheduledRestOn(person,day) &&
+    (!holidays.has(isoDate(day)) || cycleDay(day)%7===6 || requestedFixedRestOn(person,day)));
+  const remaining = Math.max(0,2-booked.length);
+  return fixed.filter(day => !booked.includes(day)).slice(remaining);
+}
+function fixedRestOn(person,date) {
+  return requestedFixedRestOn(person,date) && !displacedFixedRests(person,date).includes(date);
 }
 function fixedRestRequiresSundayException(person) {
   return person.fixedOffDays?.includes(6) || person.fixedOffDays?.length===2;
@@ -1110,7 +1126,7 @@ function personalRestBlocked(person,date) {
   return !scheduledRestOn(person,date) && (person.personalNoOffDays?.includes(cycleDay(date)%7) ?? false);
 }
 function scheduledRestException(person,date) {
-  return scheduledRestOn(person,date) && (allStaffWorkDay(date) || person.personalNoOffDays?.includes(cycleDay(date)%7));
+  return scheduledRestOn(person,date) && (allStaffWorkDay(date) || person.personalNoOffDays?.includes(cycleDay(date)%7) || displacedFixedRests(person,date).length>0);
 }
 function allStaffWorkDay(date) {
   return !holidays.has(isoDate(date)) && blockedOffDays.has(cycleDay(date)%7);
@@ -2497,7 +2513,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=prioridade-folga-agendada');
+    const worker = new Worker('schedule.js?v=prioridade-folga-agendada-v2');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -2698,8 +2714,9 @@ function prepareSchedule(schedule) {
   if (regularSchedule.people.length) allocate(regularSchedule.people,mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest,allowSmallTeamShortage);
   const repairWeeks = new Map();
   for (const day of dates) {
-    if (regularSchedule.people.some(person => scheduledRestException(person,day.date) &&
-        !holidayClosed(day.iso) && !onLeave(person,day.iso) && !regularOffOn(person,day.date))) {
+    if (regularSchedule.people.some(person => (scheduledRestException(person,day.date) &&
+        !holidayClosed(day.iso) && !onLeave(person,day.iso) && !regularOffOn(person,day.date)) ||
+        (requestedFixedRestOn(person,day.date) && displacedFixedRests(person,day.date).includes(day.date)))) {
       repairWeeks.set(sundayWeekStart(day.date),new CoverageError('Em '+formatDate(day.iso,true)+
         ', não foi possível acomodar a folga agendada com as demais regras de cobertura e descanso.'));
     }
@@ -2988,6 +3005,7 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
         const required = editable.filter(date => {
           const iso = isoDate(date);
           if (fixedRestOn(person,date) || (person.weekendsOff && cycleDay(date)%7>=5)) return true;
+          if (requestedFixedRestOn(person,date) && displacedFixedRests(person,date).includes(date)) return false;
           if (cycleDay(date)%7===6) {
             return person.role===generalServicesRole || (!moveSunday && regularOffOn(person,date)) || holidayClosed(iso) || pharmacistHolidayOff(person,iso) ||
               person.markedOff?.has(iso);
