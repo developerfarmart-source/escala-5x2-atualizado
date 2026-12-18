@@ -2702,7 +2702,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:50},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:51},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2827,7 +2827,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=balconistas-3-3-v1');
+    const worker = new Worker('schedule.js?v=balconistas-3-3-v2');
     const deadline=setTimeout(()=>{
       finish();
       reject(Error('O gerador atingiu o limite de 45 segundos sem encontrar uma escala válida. Confira as quantidades exigidas, o histórico e as folgas fixas ou reduza o período. Nenhuma regra foi ignorada.'));
@@ -5166,8 +5166,7 @@ function reinforceClerkClosing(schedule) {
     }
   }
 }
-// Once all mandatory assignments and coverage checks are complete, give
-// closing a third clerk when opening has three and an intermediate is available.
+// Balance opening and closing while preserving the rest of the generated schedule.
 function balanceThreeTwoClerks(schedule) {
   const [opening,closing,intermediate]=shifts;
   for (const day of schedule.dates) {
@@ -5178,21 +5177,46 @@ function balanceThreeTwoClerks(schedule) {
       (coverageFor(schedule,person,day.date)?.role ?? roleOnDate(person,day.iso))==='Balconista');
     const current=person=>assigned.get(person) ?? person.shift;
     const slot=person=>staffingShift(current(person),day.date,'Balconista');
-    if (workers.filter(person=>slot(person)===opening).length!==3 ||
-        workers.filter(person=>slot(person)===closing).length!==2) continue;
-    const candidates=workers.filter(person=>current(person)===intermediate &&
-      !person.shiftOverrides?.[day.iso] && !coverageFor(schedule,person,day.date) &&
-      !usesExceptionalShift(person,day.date) && !person.blockedShifts?.includes(closing) &&
-      canCoverShift(person,closing,day.date)).sort((a,b)=>
-      (shiftPreferenceScore(b,closing)-shiftPreferenceScore(b,intermediate))-
-      (shiftPreferenceScore(a,closing)-shiftPreferenceScore(a,intermediate)));
-    for (const person of candidates) {
+    const openingCount=workers.filter(person=>slot(person)===opening).length;
+    if (openingCount<3 || workers.filter(person=>slot(person)===closing).length!==2) continue;
+    const eligible=(person,target)=>!person.shiftOverrides?.[day.iso] &&
+      !coverageFor(schedule,person,day.date) && !usesExceptionalShift(person,day.date) &&
+      !person.blockedShifts?.includes(target) && canCoverShift(person,target,day.date);
+    const candidates=(source,target)=>workers.filter(person=>current(person)===source &&
+      eligible(person,target)).sort((a,b)=>
+      (shiftPreferenceScore(b,target)-shiftPreferenceScore(b,source))-
+      (shiftPreferenceScore(a,target)-shiftPreferenceScore(a,source)));
+    const valid=()=>!firstCoverageGap(window,workers.flatMap(person=>
+      coverageIntervals(schedule,person,day,'Balconista',window))) &&
+      !sundayClerkConflict({...schedule,dates:[day]});
+    function withMove(person,target,check) {
       const original=assigned.get(person);
-      assigned.set(person,closing);
+      assigned.set(person,target);
       schedule.dailyShifts.set(day.date,assigned);
-      const gap=firstCoverageGap(window,workers.flatMap(worker=>coverageIntervals(schedule,worker,day,'Balconista',window)));
-      if (!gap && !sundayClerkConflict({...schedule,dates:[day]})) break;
+      if (check()) return true;
       if (original===undefined) assigned.delete(person); else assigned.set(person,original);
+      return false;
+    }
+    if (openingCount===3) {
+      // Existing rule: give closing one intermediate clerk.
+      candidates(intermediate,closing).some(person=>withMove(person,closing,valid));
+      continue;
+    }
+    // With four or more opening clerks, move one to closing and place any
+    // remaining surplus in the intermediate shift, never creating extra rest.
+    const closingCandidates=candidates(opening,closing);
+    function moveSurplus(remaining,options,index=0) {
+      if (!remaining) return valid();
+      for (let i=index;i<=options.length-remaining;i++) {
+        if (withMove(options[i],intermediate,()=>moveSurplus(remaining-1,options,i+1))) return true;
+      }
+      return false;
+    }
+    // Prefer 3/3; if individual constraints prevent that, still improve
+    // closing and reduce the opening surplus as far as coverage allows.
+    for (let surplus=openingCount-4;surplus>=0;surplus--) {
+      if (closingCandidates.some(person=>withMove(person,closing,()=>
+        moveSurplus(surplus,candidates(opening,intermediate))))) break;
     }
   }
 }
