@@ -868,12 +868,39 @@ function restrictedGroups(people,allowClerkCoverRest = false) {
       const members = people.filter(person => person.role === 'Balconista' &&
         classifiedShift(person.shift,undefined,person.role) === shift);
       return {
-        label:'Balconista — '+shift,
+        label:'Balconista — '+shift,shift,
         limit:members.length>=4 || shift===shifts[1] || (allowClerkCoverRest && shift===shifts[0]) ? 2 : 1,
         members
       };
     })
   ];
+}
+// The daily rest capacity follows explicit shift transfers. A worker assigned
+// to a different shift fills a vacancy in the destination rather than the home shift.
+function groupRestCapacity(group,people,date) {
+  if (!group.shift || group.limit!==2) return group.limit;
+  const iso=isoDate(date);
+  let net=0;
+  for (const person of people) {
+    if (!person.shiftOverrides?.[iso] || onLeave(person,iso)) continue;
+    const home=person.role==='Balconista' && classifiedShift(person.shift,undefined,person.role)===group.shift;
+    const assigned=roleOnDate(person,iso)==='Balconista' &&
+      classifiedShift(person.shiftOverrides[iso],date,'Balconista')===group.shift;
+    net+=Number(assigned)-Number(home);
+  }
+  return Math.max(0,group.limit+net);
+}
+// Booked dates have priority over fixed rests. Two required weekly rests
+// replace the draft cycle on that particular week, not every repeated cycle.
+function datedDraftRest(person,pattern,date) {
+  const sunday=sundayWeekStart(date);
+  const required=Array.from({length:7},(_,i)=>sunday+i*DAY).filter(day=>
+    fixedRestOn(person,day) || (scheduledRestOn(person,day) &&
+      (!holidays.has(isoDate(day)) || cycleDay(day)%7===6)));
+  if (required.length>=2) return required.includes(date);
+  if (required.includes(date)) return true;
+  if (requestedFixedRestOn(person,date) && !fixedRestOn(person,date)) return false;
+  return Boolean(pattern[cycleDay(date)]);
 }
 function schedules(mode,flexSunday = false,workEverySunday = false,thirdSunday = false) {
   if (mode === 'sunday-off') {
@@ -1619,7 +1646,20 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
     ? rotatingRestPatterns(schedules('sunday-off')) : [];
   const fixedWeekdayChoices = people.some(person => person.fixedOffDays?.length && !person.fixedOffDays.includes(6))
     ? rotatingRestPatterns(schedules('rotate',false,true)) : [];
+  // When all four Sunday clerk places are explicitly assigned, remaining
+  // clerks cannot work in that role. Reserve their rest in the initial draft,
+  // rather than searching for a fifth clerk and rejecting it during repair.
+  const fullyAssignedClerkSundays = dates.filter(day => {
+    if (!strictSundayCoverage() || !clerkSunday(day.date,mode) || reducedClerkCountForDate(day.date)) return false;
+    const pinned=people.filter(person=>person.shiftOverrides?.[day.iso] &&
+      roleOnDate(person,day.iso)==='Balconista' && !onLeave(person,day.iso));
+    return pinned.length===4 && shifts.slice(0,2).every(shift=>pinned.filter(person=>
+      classifiedShift(person.shiftOverrides[day.iso],day.date,'Balconista')===shift).length===2);
+  });
   const available = new Map(people.map(person => {
+    const forcedSundayRests=person.role==='Balconista' && !person.reliefRole
+      ? fullyAssignedClerkSundays.filter(day=>!person.shiftOverrides?.[day.iso] && !onLeave(person,day.iso))
+      : [];
     const required = [...(person.markedOff ?? [])].flatMap(iso => {
       const date = Date.parse(iso);
       const cycle = cycleDay(date);
@@ -1638,7 +1678,9 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
       : reducedSundayFlex || person.flexSunday || person.role === 'WhatsApp' || cashPool.includes(person) ? [...choices,...flexChoices] : choices;
     const assignedDays = dates.filter(day => person.shiftOverrides?.[day.iso] || pendingRestOn(person,day.iso)).map(day => cycleDay(day.date));
     const blockedCycles = new Set(blockedDates.filter(({date}) => !scheduledRestOn(person,date)).map(({date}) => cycleDay(date)));
-    const fitsDates = days => required.every(day => days[day]) && assignedDays.every(day => !days[day]) &&
+    const fitsDates = days => required.every(day => days[day]) &&
+      forcedSundayRests.every(day=>datedDraftRest(person,days,day.date)) &&
+      assignedDays.every(day => !days[day]) &&
       !days.some((off,day) => off && blockedCycles.has(day) && !(person.weekendsOff && day%7>=5)) &&
       days.every((off,day) => !person.fixedOffDays?.includes(day%7) || off) &&
       (!person.personalNoOffDays?.length || dates.every(({date,iso}) =>
@@ -1673,7 +1715,11 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
     return [person,withHolidayBreak];
   }));
 
-  for (const {label,members,limit} of groups) {
+  for (const group of groups) {
+    const {label,members,limit}=group;
+    const datedClerks=Boolean(group.shift && limit===2 && dates.length &&
+      (people.some(person=>person.role==='Balconista' && Object.keys(person.shiftOverrides ?? {}).length) ||
+        members.some(person=>person.fixedOffDays?.length && person.markedOff?.size)));
     const order = [...members].sort((a,b) => {
       const reliefFirst = cashBackups && label === 'Caixa' ? Number(a.role==='Caixa')-Number(b.role==='Caixa') : 0;
       return reliefFirst || Number(scheduledSundayExceptions.has(b))-Number(scheduledSundayExceptions.has(a)) ||
@@ -1732,42 +1778,52 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
       sundayChanges(person,a)-sundayChanges(person,b) ||
       (mode === 'rotate' ? (cashBackups && label === 'Caixa' ? -1 : 1)*(Number(alternatesSundays(b))-Number(alternatesSundays(a))) : 0) || adjacentRestDays(a)-adjacentRestDays(b) || repeatedRestDays(a)-repeatedRestDays(b) || cost(a)-cost(b)
     ));
-    const used = Array(CYCLE).fill(0);
+    const used = Array(datedClerks ? dates.length : CYCLE).fill(0);
+    const actualMask=(person,pattern)=>datedClerks ? dates.map(day=>datedDraftRest(person,pattern,day.date)) : pattern;
+    const dateCapacities=datedClerks ? dates.map(day=>reducedClerkCountForDate(day.date)
+      ? members.length : groupRestCapacity(group,people,day.date)) : [];
+    const slotCapacity=(index,capacity)=>datedClerks ? dateCapacities[index] : capacity;
     // The repeating pattern can include days outside the requested schedule.
     const cashDays = label==='Caixa' && dates.length
       ? new Set(dates.filter(({date}) => cashRestLimitApplies(date)).map(({date}) => cycleDay(date))) : null;
-    const inScope = day => (!rebuildCashWeekdays || day%7===6) &&
-      (!cashDays || cashDays.has(day)) && !sundayOff(mode,day);
-    if (cashDays) {
-      const relevantDays = [...new Set([...cashDays,...cashRules.map(({day}) => day)])];
+    const inScope = day => datedClerks
+      ? !sundayOff(mode,cycleDay(dates[day].date)) && !holidayClosed(dates[day].iso)
+      : (!rebuildCashWeekdays || day%7===6) &&
+        (!cashDays || cashDays.has(day)) && !sundayOff(mode,day);
+    if (cashDays || datedClerks) {
+      const relevantDays = cashDays ? [...new Set([...cashDays,...cashRules.map(({day}) => day)])] : null;
       for (const [index,patterns] of options.entries()) {
         const seen = new Set();
         options[index] = patterns.filter(pattern => {
-          const key = relevantDays.map(day => Number(pattern[day])).join('');
+          const key = (datedClerks ? actualMask(order[index],pattern) :
+            relevantDays.map(day=>pattern[day])).map(Number).join('');
           if (seen.has(key)) return false;
           seen.add(key);
           return true;
         });
       }
     }
-    const sundays = Array.from({length:CYCLE/7},(_,week) => 6+7*week).filter(day => !cashDays || cashDays.has(day));
-    const minimumSundays = options.map(days => Math.min(...days.map(pattern => sundays.filter(d => pattern[d]).length)));
+    const masks=options.map((patterns,index)=>patterns.map(pattern=>actualMask(order[index],pattern)));
+    const sundays = datedClerks ? dates.flatMap((day,index)=>day.label==='Dom' && inScope(index)?[index]:[])
+      : Array.from({length:CYCLE/7},(_,week) => 6+7*week).filter(day => !cashDays || cashDays.has(day));
+    const minimumSundays = masks.map(days => Math.min(...days.map(pattern => sundays.filter(d => pattern[d]).length)));
     const remaining = minimumSundays.map((_,i) => minimumSundays.slice(i).reduce((sum,count) => sum+count,0));
     function place(index,capacity,failed) {
       if (index===order.length) return true;
       const pinnedState = hasPinnedCash ? order.slice(0,index).map(person => person.days.map(Number).join('')).join('/') : '';
       const state = index+':'+used.join('')+':'+pinnedState;
       if (failed.has(state)) return false;
-      for (const days of options[index]) {
-        if (days.some((off,d) => off && inScope(d) && used[d] >= capacity)) continue;
+      for (const [patternIndex,days] of options[index].entries()) {
+        const mask=masks[index][patternIndex];
+        if (mask.some((off,d) => off && inScope(d) && used[d] >= slotCapacity(d,capacity))) continue;
         if (order.slice(0,index).some(other => (
           reliefPair(order[index],other,people) ||
           (!allowSmallTeamShortage && order[index].role==='Caixa' && other.role==='Caixa')
-        ) && days.some((off,d) => off && inScope(d) && other.days[d]))) continue;
-        days.forEach((off,d) => { if (off) used[d]++; });
+        ) && mask.some((off,d) => off && inScope(d) && actualMask(other,other.days)[d]))) continue;
+        mask.forEach((off,d) => { if (off) used[d]++; });
         order[index].days = days;
         const room = mode !== 'rotate' || index+1 === order.length ||
-          sundays.reduce((sum,d) => sum+capacity-used[d],0) >= remaining[index+1];
+          sundays.reduce((sum,d) => sum+slotCapacity(d,capacity)-used[d],0) >= remaining[index+1];
         const coveredPairs = cashBackups && label === 'Caixa' ? order.slice(index+1).every((person,i) => {
           const peers = order.slice(0,index+1).filter(other => reliefPair(person,other,people));
           return !peers.length || options[index+1+i].some(pattern =>
@@ -1775,7 +1831,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
           );
         }) : true;
         if (room && coveredPairs && cashCoveragePossible(index+1,index+1===order.length) && place(index+1,capacity,failed)) return true;
-        days.forEach((off,d) => { if (off) used[d]--; });
+        mask.forEach((off,d) => { if (off) used[d]--; });
       }
       failed.add(state);
       return false;
@@ -1783,7 +1839,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
     const sundayDemand = remaining[0] ?? 0;
     const demand = mode === 'rotate' ? sundayDemand : members.length;
     const slots = mode==='rotate' ? sundays.length : 6;
-    if (demand > slots*limit) {
+    if (demand > (datedClerks && mode==='rotate' ? sundays.reduce((sum,d)=>sum+slotCapacity(d,limit),0) : slots*limit)) {
       if (cashDays && mode==='rotate') {
         throw Error('O rodízio dos caixas precisa de '+demand+' folgas de domingo, mas há '+(slots*limit)+' vagas nos domingos com expediente do período. Confira a opção “Até 2 domingos seguidos” ou “Até 3 domingos seguidos” e as folgas agendadas.');
       }
@@ -1807,7 +1863,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
       return options.reduce((sum,patterns) => sum+Math.min(...patterns.map(pattern =>
         days.filter(day => pattern[day]).length)),0)<=days.length;
     });
-    const tryCoverage = () => (demand <= slots && (singleCapacityFits || rebuildCashWeekdays) && place(0,1,new Set())) ||
+    const tryCoverage = () => (!datedClerks && demand <= slots && (singleCapacityFits || rebuildCashWeekdays) && place(0,1,new Set())) ||
       (limit > 1 && place(0,limit,new Set()));
     let covered = tryCoverage();
     if (!covered && allowTwo && cashRules.some(rule => rule.count === 3)) {
@@ -1831,7 +1887,13 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
       }
       throw Error('Não foi possível distribuir as folgas para '+label+' com '+members.length+' pessoas. Confira as folgas agendadas e o limite diário de '+limit+'.');
     }
-    used.forEach((off,d) => totalOff[d] += Number(off));
+    if (datedClerks) {
+      // Keep the date-aware draft intact; the weekly pass applies booked rests.
+      for (const person of members) {
+        person.datedClerkDraft=true;
+        person.days.forEach((off,d)=>totalOff[d]+=Number(off));
+      }
+    } else used.forEach((off,d) => totalOff[d] += Number(off));
   }
   for (const person of people) {
     if (restricted.has(person)) continue;
@@ -1853,7 +1915,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   }
   for (const person of cashPool) available.set(person,[person.days]);
   const balancedOptions = new Map(people.map(person => [
-    person,person.rebuildCashWeekdays || (person.role === 'Caixa' && dates.some(({date,iso}) => requiredCashShifts(date,mode) || people.some(other => other.role === 'Caixa' && other.shiftOverrides?.[iso])))
+    person,person.datedClerkDraft || person.rebuildCashWeekdays || (person.role === 'Caixa' && dates.some(({date,iso}) => requiredCashShifts(date,mode) || people.some(other => other.role === 'Caixa' && other.shiftOverrides?.[iso])))
       ? [person.days]
       : mode === 'rotate' && person.role !== 'WhatsApp' && alternatesSundays(person.days)
         ? available.get(person).filter(alternatesSundays)
@@ -2561,7 +2623,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=folgas-balconistas-v1');
+    const worker = new Worker('schedule.js?v=folgas-por-data-v2');
     function finish() {
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       worker.terminate();
@@ -2756,6 +2818,7 @@ function prepareSchedule(schedule) {
   for (const person of people) {
     person.compensations = new Map();
     delete person.rebuildCashWeekdays;
+    delete person.datedClerkDraft;
     if (person.role===outsourcedDeliveryRole) person.deliveryWorkDates = new Set();
     person.regularRestByDate = new Map();
     person.extraHolidayRest = new Set();
@@ -2991,6 +3054,7 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
   }));
   for (const saturday of precedingSaturdays) affectedWeeks.add(sundayWeekStart(saturday));
   for (const week of repairWeeks.keys()) affectedWeeks.add(week);
+  if (people.some(person=>person.datedClerkDraft)) for (const day of dates) affectedWeeks.add(sundayWeekStart(day.date));
   const weeklyCashRest = people.some(person => person.rebuildCashWeekdays);
   const cashOnlyWeeks = new Set();
   if (weeklyCashRest) for (const day of dates) {
@@ -3002,7 +3066,8 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
     affectedWeeks.add(sundayWeekStart(Date.parse(iso)));
   }
   for (const person of people) {
-    person.regularRestByDate = new Map();
+    person.regularRestByDate = person.datedClerkDraft ? new Map(dates.map(day=>
+      [day.date,datedDraftRest(person,person.days,day.date)])) : new Map();
     person.extraHolidayRest = new Set();
   }
   const holidayRuns = holidayRunsInPeriod(dates);
@@ -3225,9 +3290,11 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
             if (Array.from({length:max+1},(_,offset) => sunday-offset*7*DAY).some(start =>
               Array.from({length:max+1},(_,index) => start+index*7*DAY).every(works))) continue;
           }
-          const groupsFit = limited.every(({members,limit}) => editable.every(date =>
+          const groupsFit = limited.every(group => editable.every(date =>
             sundayOff(mode,cycleDay(date)) || holidayClosed(isoDate(date)) ||
-            (role==='Caixa' && (staggeredLunchDay(date) || schedule.allowSmallTeamShortage)) || [...assigned,person].filter(worker => members.includes(worker) && regularOffOn(worker,date)).length<=limit
+            (role==='Balconista' && reducedClerkCountForDate(date)) ||
+            (role==='Caixa' && (staggeredLunchDay(date) || schedule.allowSmallTeamShortage)) ||
+            [...assigned,person].filter(worker => group.members.includes(worker) && regularOffOn(worker,date)).length<=groupRestCapacity(group,people,date)
           ));
           if (!groupsFit) continue;
           for (const holidayPattern of allowHolidayChanges ? holidayPatterns : [previousHolidayRest]) {
@@ -3338,7 +3405,7 @@ function planCompensations(schedule) {
           offOn(other,date) && (!cashGroup || !onLeave(other,isoDate(date)))
         ).length ?? 0;
         const reducedClerkDay = person.role==='Balconista' && reducedClerkCountForDate(date);
-        if (group && alreadyOff>=group.limit && !reducedClerkDay && (!cashGroup || cashRestLimitApplies(date))) continue;
+        if (group && alreadyOff>=groupRestCapacity(group,people,date) && !reducedClerkDay && (!cashGroup || cashRestLimitApplies(date))) continue;
         if (people.some(other => reliefPair(person,other,people) && !onLeave(other,isoDate(date)) && offOn(other,date))) continue;
         if (!preservesRestRuns(person,date,date,date)) continue;
         if (['Caixa','Balconista'].some(role => person.role===role || coversRole(person,role))) {
