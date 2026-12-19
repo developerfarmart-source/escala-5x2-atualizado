@@ -1681,8 +1681,13 @@ function requiredHolidayRest(person,day) {
     pharmacistHolidayOff(person,day.iso) || (person.weekendsOff && cycleDay(day.date)%7>=5);
 }
 function holidayPairApplies(person,pair) {
-  return person.role!==outsourcedDeliveryRole && !pair.some(day=>onLeave(person,day.iso) ||
-    (day.past && !person.history?.[day.iso])) && !pair.every(day=>requiredHolidayRest(person,day));
+  // A booked rest on either holiday overrides the automatic holiday rotation.
+  // The pharmacist's explicit holiday-off configuration also takes precedence.
+  return person.role!==outsourcedDeliveryRole &&
+    !(person.role===pharmacistRole && person.holidaysOff) &&
+    !pair.some(day=>onLeave(person,day.iso) ||
+      (day.past && !person.history?.[day.iso]) ||
+      (day.past ? /^F[AO]$/.test(person.history?.[day.iso] ?? '') : scheduledRestOn(person,day.date)));
 }
 function holidayPairFits(person,pairs,through=Infinity,isOff=day=>offOn(person,day.date)) {
   return pairs.every(pair=>!holidayPairApplies(person,pair) || !pair.every(day=>
@@ -1696,7 +1701,7 @@ function consecutiveHolidayRestConflict(schedule) {
 }
 function holidayPairError(conflict) {
   return new CoverageError(conflict.person.name+' ficaria de folga em dois feriados consecutivos ('+
-    formatDate(conflict.previous.iso,true)+' e '+formatDate(conflict.day.iso,true)+'). Confira as folgas e a cobertura da equipe.');
+    formatDate(conflict.previous.iso,true)+' e '+formatDate(conflict.day.iso,true)+'). Isso só é permitido se pelo menos um dos feriados for uma folga agendada. Confira as folgas e a cobertura da equipe.');
 }
 function holidayPatternMatches(person,pattern,runs) {
   return runs.every(run => run.some(({iso,cycle,past}) => {
@@ -2714,7 +2719,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:56},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:57},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2868,7 +2873,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=santa-quiteria-v5');
+    const worker = new Worker('schedule.js?v=feriados-agendados-v1');
     let stage='Preparando a escala',diagnostic='';
     const title=byId('schedule-loading-title');
     title.textContent='Gerando escala…';
