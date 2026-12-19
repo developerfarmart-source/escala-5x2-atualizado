@@ -1180,6 +1180,26 @@ function rotatingRestPatterns(patterns) {
   });
   return [...varied,...patterns];
 }
+// General services keeps Sunday rest; rotate the second rest among every
+// available weekday. Include fixed patterns as fallback for individual rules.
+function generalServicesRestPatterns() {
+  const patterns = [];
+  function build(sequence,length) {
+    if (sequence.length===length) {
+      const pattern=Array.from({length:CYCLE},(_,d)=>d%7===6 ||
+        d%7===sequence[Math.floor(d/7)%length]);
+      if (!pattern.some((_,d)=>[0,1,2].every(i=>pattern[(d+i)%CYCLE]))) patterns.push(pattern);
+      return;
+    }
+    for (let day=0;day<6;day++) if (!sequence.includes(day)) build([...sequence,day],length);
+  }
+  for (const length of [6,3,2,1]) build([],length);
+  return patterns;
+}
+function servicesRotationCost(pattern) {
+  const variety=new Set(pattern.flatMap((off,d)=>off && d%7<6 ? [d%7] : [])).size;
+  return 1000*repeatedRestDays(pattern)-100*variety;
+}
 function alternatesSundays(days) {
   return days[6] !== days[13] && days[6] === days[20];
 }
@@ -1254,7 +1274,8 @@ function balanceDaysOff(people,available,groups,dates,mode) {
         const firstRest = preferFirstRest(d%7) && counts.get('Equipe')[d]===0 ? -45 : 0;
         return coverage + firstRest + offInGroup*100 + (dailyImpact.get(person)[d%7] ?? 0) + whatsappPenalty + closingPenalty;
       });
-      const cost = days => days.reduce((sum,off,d) => off ? sum+weights[d] : sum,40*adjacentRestDays(days));
+      const cost = days => days.reduce((sum,off,d) => off ? sum+weights[d] : sum,
+        40*adjacentRestDays(days)+(person.role===generalServicesRole ? servicesRotationCost(days) : 0));
       let best = current;
       let bestCost = cost(current);
       for (const candidate of available.get(person)) {
@@ -1847,7 +1868,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   const scheduledSundayExceptions = new Set();
   const restTeam = limitedRestTeam(people);
   const generalServicesPatterns = people.some(person => person.role===generalServicesRole)
-    ? rotatingRestPatterns(schedules('sunday-off')) : [];
+    ? generalServicesRestPatterns() : [];
   const fixedSundayChoices = people.some(person => person.fixedOffDays?.length)
     ? rotatingRestPatterns(schedules('sunday-off')) : [];
   const fixedWeekdayChoices = people.some(person => person.fixedOffDays?.length && !person.fixedOffDays.includes(6))
@@ -2119,7 +2140,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
     const candidates = available.get(person);
     const regular = mode === 'rotate' ? candidates.filter(alternatesSundays) : candidates;
     person.days = (regular.length ? regular : candidates).reduce((best,days) =>
-      (sundayChanges(person,days)-sundayChanges(person,best) || adjacentRestDays(days)-adjacentRestDays(best) || repeatedRestDays(days)-repeatedRestDays(best) || cost(days)-cost(best))<0 ? days : best);
+      ((person.role===generalServicesRole ? servicesRotationCost(days)-servicesRotationCost(best) : 0) || sundayChanges(person,days)-sundayChanges(person,best) || adjacentRestDays(days)-adjacentRestDays(best) || repeatedRestDays(days)-repeatedRestDays(best) || cost(days)-cost(best))<0 ? days : best);
     person.days.forEach((off,d) => totalOff[d] += Number(off));
   }
   for (const person of people.filter(person => person.reliefRole && !cashPool.includes(person))) {
@@ -2727,7 +2748,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:59},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:60},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2884,7 +2905,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=folgas-expediente-reduzido-v1');
+    const worker = new Worker('schedule.js?v=servicos-gerais-rodizio-v1');
     let stage='Preparando a escala',diagnostic='';
     const title=byId('schedule-loading-title');
     title.textContent='Gerando escala…';
@@ -3332,6 +3353,17 @@ function hasAdjacentWeeklyRest(person,pattern,weekStart,first) {
   return Array.from({length:6},(_,index) => weekStart+index*DAY)
     .some(date => rest(date) && rest(date+DAY));
 }
+// Use the previous two weeks (including imported history) to avoid cycling
+// between only two weekdays when a third available weekday exists.
+function servicesWeeklyRotationCost(person,pattern,first) {
+  return pattern.filter(date=>cycleDay(date)%7<6).reduce((cost,date)=>{
+    for (const [weeks,weight] of [[1,100],[2,10],[3,1]]) {
+      const previous=date-weeks*7*DAY;
+      if ((previous>=first || person.history?.[isoDate(previous)]) && regularOffOn(person,previous)) cost+=weight;
+    }
+    return cost;
+  },0);
+}
 function repeatedWeeklyRest(person,pattern,first) {
   return pattern.filter(date => {
     const previous = date-7*DAY;
@@ -3371,7 +3403,8 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
   }));
   for (const saturday of precedingSaturdays) affectedWeeks.add(sundayWeekStart(saturday));
   for (const week of repairWeeks.keys()) affectedWeeks.add(week);
-  if (people.some(person=>person.datedClerkDraft)) for (const day of dates) affectedWeeks.add(sundayWeekStart(day.date));
+  if (people.some(person=>person.datedClerkDraft) || generalServicesOnly(people))
+    for (const day of dates) affectedWeeks.add(sundayWeekStart(day.date));
   const weeklyCashRest = people.some(person => person.rebuildCashWeekdays);
   const cashOnlyWeeks = new Set();
   if (weeklyCashRest) for (const day of dates) {
@@ -3504,7 +3537,8 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
           .filter(pattern => (!avoidSundayRest || !pattern.includes(sunday)) &&
             (!avoidSaturdayRest || !pattern.includes(saturday)) &&
             (!filledSunday || forcedWorkers.includes(person) || pattern.includes(sunday) || onLeave(person,sundayIso))).sort((a,b) =>
-          referenceRestCost(person,a,editable)-referenceRestCost(person,b,editable) ||
+          (role===generalServicesRole ? servicesWeeklyRotationCost(person,a,first)-servicesWeeklyRotationCost(person,b,first) : 0) ||
+          (role===generalServicesRole ? 0 : referenceRestCost(person,a,editable)-referenceRestCost(person,b,editable)) ||
           preferredRestCount(b)-preferredRestCount(a) ||
           Number(hasAdjacentWeeklyRest(person,a,sunday,first))-Number(hasAdjacentWeeklyRest(person,b,sunday,first)) ||
           repeatedWeeklyRest(person,a,first)-repeatedWeeklyRest(person,b,first) ||
