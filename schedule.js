@@ -1791,7 +1791,7 @@ function checkReliefRest(schedule) {
     }
   }
 }
-function allocate(people, mode, dates = [], allowTwo = false, allowShortage = false, allowClerkCoverRest = false, allowSmallTeamShortage = false) {
+function allocate(people, mode, dates = [], allowTwo = false, allowShortage = false, allowClerkCoverRest = false, allowSmallTeamShortage = false, weeklyClerkRepair = false) {
   const servicesOnly = generalServicesOnly(people);
   const cashRelief = cashReliefEnabled(people);
   const cashBackups = people.some(person => person.role !== 'Caixa' && coversRole(person,'Caixa'));
@@ -2129,13 +2129,18 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   ]));
   reportGenerationStage("Equilibrando folgas");
   balanceDaysOff(people,balancedOptions,groups,dates,mode);
-  reportGenerationStage("Verificando cobertura de balcão e WhatsApp");
   // Weekly repair evaluates the actual balcony count after assigning cashier relief.
   if (!(mode==='rotate' && (clerkRecommendations.sunday==='2-2' || reducedRestChoices.length) &&
       people.some(person => person.role==='Balconista' && coversRole(person,'Caixa')))) {
-    if (!allowSmallTeamShortage && !servicesOnly) enforceRoleCoverage(people,available,restrictedGroups(people,allowClerkCoverRest),dates,'Balconista',mode,allowShortage);
+    if (!allowSmallTeamShortage && !servicesOnly && !weeklyClerkRepair && people.some(person=>person.role==='Balconista')) {
+      reportGenerationStage("Verificando cobertura de balconistas");
+      enforceRoleCoverage(people,available,restrictedGroups(people,allowClerkCoverRest),dates,'Balconista',mode,allowShortage);
+    }
   }
-  enforceRoleCoverage(people,available,groups,dates,'WhatsApp',mode);
+  if (people.some(person=>person.role==='WhatsApp')) {
+    reportGenerationStage("Verificando cobertura de WhatsApp");
+    enforceRoleCoverage(people,available,groups,dates,'WhatsApp',mode);
+  }
   return people;
 }
 function updateRule() {
@@ -2709,7 +2714,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:52},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:53},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2809,8 +2814,26 @@ function computeSchedule(schedule) {
   const canCoverAdditionalRest = schedule.people.some(person =>
     person.role==='Balconista' && person.shift===shifts[2]) &&
     openingClerkCount>=2 && openingClerkCount<4;
+  // A compact six-clerk team with strict daily staffing can use the dated
+  // weekly repair directly, instead of searching all repeating-cycle combinations.
+  // Final coverage, booked rests, holiday compensation and rotation checks
+  // still run; if the dated search fails, retain the original search as fallback.
+  const weeklyClerkRepair = schedule.mode==='rotate' && schedule.dates.length<=28 &&
+    schedule.people.filter(person=>person.role==='Balconista').length===6 &&
+    schedule.dates.some(day=>strictWeekdayCoverage(day.date)) &&
+    strictSundayCoverage() && schedule.dates.some(day=>strictSaturdayCoverage(day.date)) &&
+    !schedule.people.some(person=>person.reliefRole || Object.keys(person.shiftOverrides ?? {}).length ||
+      person.role===deliveryRole || person.role===outsourcedDeliveryRole || person.role==='WhatsApp');
   function trySchedule() {
     reportGenerationStage("Distribuindo folgas (ciclo de "+(CYCLE/7)+" semanas)");
+    if (weeklyClerkRepair) {
+      try {
+        prepareSchedule({...schedule,weeklyClerkRepair:true});
+        return;
+      } catch (weeklyError) {
+        reportGenerationStage("Revendo a distribuição de folgas");
+      }
+    }
     try {
       prepareSchedule(schedule);
     } catch (error) {
@@ -2838,7 +2861,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=santa-quiteria-v1');
+    const worker = new Worker('schedule.js?v=santa-quiteria-v2');
     let stage='Preparando a escala';
     const title=byId('schedule-loading-title');
     title.textContent='Gerando escala…';
@@ -3054,8 +3077,16 @@ function prepareSchedule(schedule) {
     person.regularRestByDate = new Map();
     person.extraHolidayRest = new Set();
   }
-  if (regularSchedule.people.length) allocate(regularSchedule.people,mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest,allowSmallTeamShortage);
+  if (regularSchedule.people.length) allocate(regularSchedule.people,mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest,allowSmallTeamShortage,regularSchedule.weeklyClerkRepair);
   const repairWeeks = new Map();
+  if (regularSchedule.weeklyClerkRepair) for (const day of dates) {
+    const week = sundayWeekStart(day.date);
+    if (!repairWeeks.has(week)) {
+      const error = new CoverageError('Não foi possível manter a cobertura obrigatória dos balconistas na semana de '+formatDate(isoDate(week),true)+'.');
+      error.sundayRestRule = true;
+      repairWeeks.set(week,error);
+    }
+  }
   for (const day of dates) {
     if (regularSchedule.people.some(person => (scheduledRestException(person,day.date) &&
         !holidayClosed(day.iso) && !onLeave(person,day.iso) && !regularOffOn(person,day.date)) ||
