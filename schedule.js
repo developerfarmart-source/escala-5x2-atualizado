@@ -2714,7 +2714,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:55},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:56},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2830,10 +2830,10 @@ function computeSchedule(schedule) {
     if (weeklyClerkRepair) {
       // Try both opening-rest capacities. On the strict dates the final
       // redistribution must still meet two opening and two closing clerks.
-      for (const allowClerkCoverRest of [false,true]) {
+      for (const [allowClerkCoverRest,weeklyVariant] of [[false,0],[false,1],[false,2],[true,0],[true,3]]) {
         try {
           reportGenerationStage("Redistribuindo folgas semanais dos balconistas");
-          prepareSchedule({...schedule,weeklyClerkRepair:true,allowClerkCoverRest});
+          prepareSchedule({...schedule,weeklyClerkRepair:true,allowClerkCoverRest,weeklyVariant});
           return;
         } catch (weeklyError) {
           generationDiagnostic = weeklyError.message;
@@ -2868,7 +2868,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=santa-quiteria-v4');
+    const worker = new Worker('schedule.js?v=santa-quiteria-v5');
     let stage='Preparando a escala',diagnostic='';
     const title=byId('schedule-loading-title');
     title.textContent='Gerando escala…';
@@ -3578,6 +3578,17 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
         }
         options.sort((a,b)=>a.patterns.length-b.patterns.length);
       }
+      if (schedule.weeklyClerkRepair && schedule.weeklyVariant && ['Balconista','Caixa'].includes(role)) {
+        // Diversify the first feasible week's pattern when it blocks the next.
+        // All candidates have already passed the individual rest constraints.
+        for (const option of options) {
+          const n=option.patterns.length;
+          if (n>1) {
+            const offset=(schedule.weeklyVariant+option.person.name.length)%n;
+            option.patterns=[...option.patterns.slice(offset),...option.patterns.slice(0,offset)];
+          }
+        }
+      }
       const limited = restrictedGroups(members,schedule.allowClerkCoverRest);
       const weekendRecommendations = new Map(weekDates.flatMap(({date}) => {
         if (role==='Balconista' && clerkSunday(date,mode)) return [[date,sundayClerkCounts(date)]];
@@ -3731,7 +3742,7 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
           for (const date of editable) person.regularRestByDate.set(date,pattern.includes(date));
           if (moveSunday && editable.includes(sunday) && !fixedRestOverridesSunday(person)) {
             const max = person.flexThirdSunday ? 3 : person.flexSunday || person.role==='Caixa' || coversRole(person,'Caixa') ? 2 : 1;
-            const known = date => date<=last && (date>=first || person.history?.[isoDate(date)]) &&
+            const known = date => date<=(schedule.weeklyClerkRepair ? sunday : last) && (date>=first || person.history?.[isoDate(date)]) &&
               !holidayClosed(isoDate(date)) && !onLeave(person,isoDate(date));
             const works = date => known(date) && !offOn(person,date);
             if (max===1 && known(sunday) && [sunday-7*DAY,sunday+7*DAY].some(date =>
@@ -3833,7 +3844,7 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
             const v={pattern,holiday}; set(i,v);
             if (moveSunday && editable.includes(sunday) && !fixedRestOverridesSunday(person)) {
               const max=person.flexThirdSunday ? 3 : person.flexSunday || coversRole(person,'Caixa') ? 2 : 1;
-              const known=date=>date<=last && (date>=first || person.history?.[isoDate(date)]) && !holidayClosed(isoDate(date)) && !onLeave(person,isoDate(date));
+              const known=date=>date<=(schedule.weeklyClerkRepair ? sunday : last) && (date>=first || person.history?.[isoDate(date)]) && !holidayClosed(isoDate(date)) && !onLeave(person,isoDate(date));
               if (max===1 && known(sunday) && [sunday-7*DAY,sunday+7*DAY].some(date=>known(date) &&
                   Boolean(regularOffOn(person,date))===Boolean(regularOffOn(person,sunday)) &&
                   !(regularOffOn(person,sunday) && sundayRestPairException(person,date,sunday)))) continue;
@@ -3880,8 +3891,8 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
         }
         return visit(0);
       }
-      const fastJoint=jointWeekday && restTeam.length===0 && people.filter(p=>p.role==='Caixa').length===2 &&
-        members.every(p=>!p.blockedShifts?.length && !p.roleOverrides && !Object.keys(p.shiftOverrides ?? {}).length &&
+      const fastJoint=jointWeekday && restTeam.length===0 && (people.filter(p=>p.role==='Caixa').length===2 || schedule.weeklyClerkRepair) &&
+        members.every(p=>!p.blockedShifts?.length && !p.roleOverrides && !editable.some(date=>p.shiftOverrides?.[isoDate(date)]) &&
           shifts.slice(0,3).includes(p.shift) && (!p.reliefRole || p.reliefRole==='Caixa'));
       const canMoveHoliday = !repair && options.some(option => option.flexibleHolidays.length);
       const hasReference = options.some(({person}) => editable.some(date => person.referenceDays?.[isoDate(date)]));
