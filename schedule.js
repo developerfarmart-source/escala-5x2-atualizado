@@ -1920,7 +1920,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
     const {label,members,limit}=group;
     if (members.length) reportGenerationStage('Distribuindo folgas: '+label);
     const datedClerks=Boolean(group.shift && limit===2 && dates.length &&
-      (people.some(person=>person.role==='Balconista' && Object.keys(person.shiftOverrides ?? {}).length) ||
+      (people.some(person=>person.role==='Balconista' && dates.some(day=>person.shiftOverrides?.[day.iso])) ||
         members.some(person=>person.fixedOffDays?.length && person.markedOff?.size)));
     const order = [...members].sort((a,b) => {
       const reliefFirst = cashBackups && label === 'Caixa' ? Number(a.role==='Caixa')-Number(b.role==='Caixa') : 0;
@@ -2714,7 +2714,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:53},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:54},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2822,7 +2822,7 @@ function computeSchedule(schedule) {
     schedule.people.filter(person=>person.role==='Balconista').length===6 &&
     schedule.dates.some(day=>strictWeekdayCoverage(day.date)) &&
     strictSundayCoverage() && schedule.dates.some(day=>strictSaturdayCoverage(day.date)) &&
-    !schedule.people.some(person=>person.reliefRole || Object.keys(person.shiftOverrides ?? {}).length ||
+    !schedule.people.some(person=>person.reliefRole ||
       person.role===deliveryRole || person.role===outsourcedDeliveryRole || person.role==='WhatsApp');
   function trySchedule() {
     reportGenerationStage("Distribuindo folgas (ciclo de "+(CYCLE/7)+" semanas)");
@@ -2831,7 +2831,7 @@ function computeSchedule(schedule) {
         prepareSchedule({...schedule,weeklyClerkRepair:true});
         return;
       } catch (weeklyError) {
-        reportGenerationStage("Revendo a distribuição de folgas");
+        reportGenerationStage("Revendo a distribuição de folgas: "+weeklyError.message);
       }
     }
     try {
@@ -2861,7 +2861,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=santa-quiteria-v2');
+    const worker = new Worker('schedule.js?v=santa-quiteria-v3');
     let stage='Preparando a escala';
     const title=byId('schedule-loading-title');
     title.textContent='Gerando escala…';
