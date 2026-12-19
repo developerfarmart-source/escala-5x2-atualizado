@@ -2727,7 +2727,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:58},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:59},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2884,7 +2884,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=funcoes-cadastradas-v1');
+    const worker = new Worker('schedule.js?v=folgas-expediente-reduzido-v1');
     let stage='Preparando a escala',diagnostic='';
     const title=byId('schedule-loading-title');
     title.textContent='Gerando escala…';
@@ -2972,7 +2972,10 @@ function limitedRestTeam(people) {
 }
 function smallTeamRestLimitApplies(date) {
   const weekday = cycleDay(date)%7;
-  return !effectiveBusinessHours(weekday,date).closed && !holidayClosed(isoDate(date));
+  // Reduced special-day staffing is governed by the configured clerk count
+  // and cashier coverage, not the combined normal-day one-rest limit.
+  return !reducedClerkCountForDate(date) &&
+    !effectiveBusinessHours(weekday,date).closed && !holidayClosed(isoDate(date));
 }
 function smallTeamRestError(day) {
   return new CoverageError('Em '+formatDate(day.iso,true)+', mais de um balconista ou caixa ficaria de folga. Com até cinco pessoas nessas funções, só uma pode folgar por dia de expediente. Confira as folgas agendadas, os dias bloqueados e a regra de duas folgas por semana.');
