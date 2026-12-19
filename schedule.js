@@ -346,6 +346,14 @@ let holidays = new Set(stored?.holidays ?? []);
 let closedHolidayDays = new Set(stored?.closedHolidayDays ?? []);
 let settingsSequence = 0;
 const generalServicesRole = 'Serviços gerais';
+// Only roles represented by the team (including explicit dated assignments)
+// should create staffing obligations; a relief preference alone does not
+// introduce a new department in a single-role schedule.
+function hasCoverageRole(people,role) {
+  return people.some(person => person.role===role ||
+    Object.values(person.roleOverrides ?? {}).includes(role)) ||
+    (new Set(people.map(person=>person.role)).size>1 && people.some(person=>coversRole(person,role)));
+}
 function generalServicesOnly(people) {
   return people.length>0 && people.every(person => person.role===generalServicesRole);
 }
@@ -1799,7 +1807,7 @@ function checkReliefRest(schedule) {
 function allocate(people, mode, dates = [], allowTwo = false, allowShortage = false, allowClerkCoverRest = false, allowSmallTeamShortage = false, weeklyClerkRepair = false) {
   const servicesOnly = generalServicesOnly(people);
   const cashRelief = cashReliefEnabled(people);
-  const cashBackups = people.some(person => person.role !== 'Caixa' && coversRole(person,'Caixa'));
+  const cashBackups = hasCoverageRole(people,'Caixa') && people.some(person => person.role !== 'Caixa' && coversRole(person,'Caixa'));
   const cashPool = cashBackups ? people.filter(person => person.role === 'Caixa' || coversRole(person,'Caixa')) : [];
   const reducedSundayFlex = mode === 'rotate' && reducedSundayHoursEnabled(dates);
   const reducedRestChoices = mode==='rotate' && dates.some(({date})=>reducedSundayRestPair(date-7*DAY,date))
@@ -1825,7 +1833,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
   const cashConflict = holidayRuns.find(run =>
     run.every(day => !day.past) && run.reduce((sum,day) => sum+allowedCashTargets(cashStaffRequirement(day.date,mode,cashRelief) ?? 0,allowTwo || cashRelief).at(-1),0)>2*(cashBackups ? cashPool.length : cashCount)
   );
-  if (cashConflict && !allowShortage && !servicesOnly) {
+  if (cashConflict && !allowShortage && hasCoverageRole(people,'Caixa')) {
     throw new CashCoverageError('A cobertura de caixas entre '+formatDate(cashConflict[0].iso)+' e '+formatDate(cashConflict[2].iso)+' exige mais escalações do que o limite de dois feriados seguidos por pessoa permite.');
   }
   const restricted = new Set(groups.flatMap(group => group.members));
@@ -2719,7 +2727,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:57},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:58},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2807,6 +2815,9 @@ function reportGenerationStage(stage) {
 function computeSchedule(schedule) {
   if (generalServicesOnly(schedule.people)) {
     schedule.people = schedule.people.map(person => ({...person,reliefRole:'',roleOverrides:undefined}));
+  } else if (new Set(schedule.people.map(person=>person.role)).size===1) {
+    schedule.people = schedule.people.map(person => reliefTargets(person.reliefRole).some(role=>hasCoverageRole(schedule.people,role))
+      ? person : {...person,reliefRole:''});
   }
   if (importedRange) {
     importedRange = {...importedRange,end:isoDate(schedule.dates[0].date-DAY)};
@@ -2873,7 +2884,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=feriados-agendados-v1');
+    const worker = new Worker('schedule.js?v=funcoes-cadastradas-v1');
     let stage='Preparando a escala',diagnostic='';
     const title=byId('schedule-loading-title');
     title.textContent='Gerando escala…';
@@ -2969,7 +2980,6 @@ function smallTeamRestError(day) {
 function prepareSchedule(schedule) {
   continuousClerkDates.clear();
   const people = schedule.people;
-  const servicesOnly = generalServicesOnly(people);
   const outsourced = people.filter(person => person.role===outsourcedDeliveryRole);
   const regularSchedule = {...schedule,outsourced,people:people.filter(person => person.role!==outsourcedDeliveryRole)};
   const {mode,dates,allowTwoCash,allowShortage,allowClerkCoverRest,allowSmallTeamShortage} = regularSchedule;
@@ -3041,7 +3051,7 @@ function prepareSchedule(schedule) {
     if (reason) throw Error('Em '+formatDate(day.iso,true)+', o turno definido para '+person.name+' conflita com a escala: '+reason+'.');
   }
   const cashiers = people.filter(person => person.role==='Caixa');
-  for (const role of allowSmallTeamShortage || servicesOnly ? [] : ['Caixa','Balconista']) {
+  for (const role of allowSmallTeamShortage ? [] : ['Caixa','Balconista'].filter(role=>hasCoverageRole(people,role))) {
     for (const day of dates) {
       const staff = regularSchedule.people.filter(person => roleOnDate(person,day.iso)===role || coversRole(person,role));
       const window = coverageWindow(day);
@@ -3140,7 +3150,7 @@ function prepareSchedule(schedule) {
     applyOutsourcedDeliveryCoverage(schedule);
     const deliveryConflict = deliveryCoverageConflict(schedule);
     const extraRestConflict = clerkRestCoverageConflict(schedule);
-    const reducedClerkConflict = !servicesOnly && dates.find(day => {
+    const reducedClerkConflict = hasCoverageRole(people,'Balconista') && dates.find(day => {
       if (!staggeredLunchDay(day.date) || sundayOff(mode,cycleDay(day.date))) return false;
       const {minimum,limit} = roleStaffBounds('Balconista',day.date,mode,people.length);
       const working = people.filter(person => !offOn(person,day.date) &&
@@ -4352,7 +4362,7 @@ function clerkSunday(date,mode) {
   return cycle%7===6 && !sundayOff(mode,cycle) && !effectiveBusinessHours(6,date).closed;
 }
 function sundayClerkConflict(schedule) {
-  if (generalServicesOnly(schedule.people)) return;
+  if (!hasCoverageRole(schedule.people,'Balconista')) return;
   return schedule.dates.find(day => {
     if (!clerkSunday(day.date,schedule.mode) && !strictSaturdayCoverage(day.date) && !strictWeekdayCoverage(day.date)) return false;
     const assigned = schedule.dailyShifts.get(day.date);
@@ -5111,7 +5121,7 @@ function applyOutsourcedDeliveryCoverage(schedule) {
   }
 }
 function cashCoverageConflict(schedule,reducedOnly = false) {
-  if (generalServicesOnly(schedule.people)) return;
+  if (!hasCoverageRole(schedule.people,'Caixa')) return;
   if (!schedule.people.some(person => coversRole(person,'Caixa')) && !schedule.dates.some(day => staggeredLunchDay(day.date))) return;
   for (const day of schedule.dates) {
     if (reducedOnly && !staggeredLunchDay(day.date)) continue;
@@ -5404,10 +5414,10 @@ function rebalanceWeekdayClerks(schedule) {
 }
 function ensureHourlyCoverage(schedule) {
   rebalanceWeekdayClerks(schedule);
-  if (generalServicesOnly(schedule.people)) return;
   return ensureHourlyRoleCoverage(schedule,'Caixa') ?? ensureHourlyRoleCoverage(schedule,'Balconista');
 }
 function ensureHourlyRoleCoverage(schedule,role) {
+  if (!hasCoverageRole(schedule.people,role)) return;
   for (const day of schedule.dates) {
     const window = coverageWindow(day);
     if (!window) continue;
@@ -5819,8 +5829,7 @@ function render() {
   const hasWhatsapp = hasWhatsappTeam(result);
   const hasPharmacist = people.some(person => person.role===pharmacistRole ||
     dates.some(day => person.roleOverrides?.[day.iso]===pharmacistRole));
-  const servicesOnly = generalServicesOnly(people);
-  const footerRoles = servicesOnly ? [] : ['Balconista','WhatsApp','Caixa'];
+  const footerRoles = ['Balconista','WhatsApp','Caixa'].filter(role=>hasCoverageRole(people,role));
   for (const role of footerRoles) {
     if (role === 'WhatsApp' && !hasWhatsapp) continue;
     const label = teamRoles.find(([value]) => value===role)[1];
@@ -5831,19 +5840,17 @@ function render() {
       ).length);
       if (shift!==exceptionalShift || counts.some(Boolean)) addFooterCount(label+' · '+shift,counts,i===0 ? 'shift-count-start' : '');
     });
-    if (role==='Balconista' && hasPharmacist) {
+    if (role===footerRoles[0] && hasPharmacist) {
       const pharmacyCounts = workersByDate.map((workers,d) =>
         workers.filter(person => dailyRole(person,dates[d].date) === pharmacistRole).length
       );
       addFooterCount('Farmacêuticos(as) trabalhando',pharmacyCounts);
     }
   }
-  if (servicesOnly) {
-    addFooterCount('Serviços gerais trabalhando',workersByDate.map(workers => workers.length),'shift-count-total');
-  } else {
-    addFooterCount('Caixas trabalhando',workersByDate.map((workers,d) => workers.filter(person => dailyRole(person,dates[d].date) === 'Caixa').length),'shift-count-total');
-    addFooterCount('Balconistas trabalhando',workersByDate.map((workers,d) => workers.filter(person => dailyRole(person,dates[d].date) === 'Balconista').length),'shift-count-total');
+  for (const [role,label] of [[generalServicesRole,'Serviços gerais trabalhando'],['Caixa','Caixas trabalhando'],['Balconista','Balconistas trabalhando']]) {
+    if (hasCoverageRole(people,role)) addFooterCount(label,workersByDate.map((workers,d) => workers.filter(person => dailyRole(person,dates[d].date)===role).length),'shift-count-total');
   }
+  if (hasPharmacist && !footerRoles.length) addFooterCount('Farmacêuticos(as) trabalhando',workersByDate.map((workers,d)=>workers.filter(person=>dailyRole(person,dates[d].date)===pharmacistRole).length),'shift-count-total');
   if (hasWhatsapp) addFooterCount('WhatsApp trabalhando',workersByDate.map((workers,d) => workers.filter(person => dailyRole(person,dates[d].date) === 'WhatsApp').length),'shift-count-total');
   if (people.some(person => person.role===deliveryRole || person.role===outsourcedDeliveryRole || coversRole(person,deliveryRole) ||
       dates.some(day => person.roleOverrides?.[day.iso]===deliveryRole))) {
@@ -5852,7 +5859,7 @@ function render() {
     );
     addFooterCount('Entregadores trabalhando',deliveryCounts,'shift-count-total');
   }
-  for (const role of servicesOnly ? [] : ['Balconista','Caixa']) {
+  for (const role of ['Balconista','Caixa'].filter(role=>hasCoverageRole(people,role))) {
     const label = teamRoles.find(([value]) => value===role)[1];
     const gaps = dates.map((day,i) => coverageShortages(result,day,workersByDate[i],role));
     if (gaps.some(Boolean)) addFooterCount('Desfalque · '+label,gaps,'coverage-alert');
@@ -5860,10 +5867,10 @@ function render() {
   colorDayColumns(table,dates,marked);
   byId('grid').replaceChildren(table);
   const counts = [[people.length,'funcionário','funcionários']];
-  if (!servicesOnly) counts.push(
-    [people.filter(person => person.role === 'Balconista').length,'balconista','balconistas'],
-    [cash.length,'caixa','caixas']
-  );
+  for (const [role,singular,plural] of [['Balconista','balconista','balconistas'],['Caixa','caixa','caixas'],[deliveryRole,'entregador','entregadores'],[generalServicesRole,'profissional de serviços gerais','profissionais de serviços gerais']]) {
+    const count=people.filter(person=>person.role===role).length;
+    if (count) counts.push([count,singular,plural]);
+  }
   if (whatsappCount) counts.push([whatsappCount,'atendente de WhatsApp','atendentes de WhatsApp']);
   if (pharmacistCount) counts.push([pharmacistCount,'farmacêutico(a)','farmacêuticos(as)']);
   const labels = counts.map(([count,singular,plural]) => count+' '+(count===1 ? singular : plural));
