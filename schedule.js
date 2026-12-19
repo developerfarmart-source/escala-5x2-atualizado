@@ -1739,7 +1739,7 @@ function holidayPatternMatches(person,pattern,runs) {
       if (recorded) return recorded !== 'T';
       if (importedRange) return true;
     }
-    return holidayClosed(iso) || pharmacistHolidayOff(person,iso) || onLeave(person,iso) || pattern[cycle];
+    return holidayClosed(iso) || pharmacistHolidayOff(person,iso) || onLeave(person,iso) || person.markedOff?.has(iso) || pattern[cycle];
   }));
 }
 class CoverageError extends Error {}
@@ -1892,7 +1892,9 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
       const cycle = cycleDay(date);
       if (scheduledRestException(person,date)) return [];
       if (restTeam.includes(person) && cycle%7!==6 && !allStaffWorkDay(Date.parse(iso))) return [];
-      const holidayRestHandledByDate=holidays.has(iso) && (blockedOffDays.has(cycle%7) || (person.role==='Caixa' && cycle%7!==6));
+      // A booked weekday holiday is an additional holiday rest, not one of
+      // the two regular weekly rests. The weekly dated pass applies it.
+      const holidayRestHandledByDate=holidays.has(iso) && cycle%7!==6;
       return holidayRestHandledByDate ? [] : [cycle];
     });
     const cashWithoutSundayOff = cashSundayException && person.role === 'Caixa';
@@ -2748,7 +2750,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:60},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:61},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2905,7 +2907,7 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=servicos-gerais-rodizio-v1');
+    const worker = new Worker('schedule.js?v=folga-agendada-feriado-v1');
     let stage='Preparando a escala',diagnostic='';
     const title=byId('schedule-loading-title');
     title.textContent='Gerando escala…';
@@ -3268,7 +3270,7 @@ function continuesHistory(person,pattern,first,mode,workEverySunday = false,reli
   const history = person.history;
   const previous = date => history[isoDate(date)];
   const regularOff = date => date>=first ? pattern[cycleDay(date)] : /^F[AO]?$/.test(previous(date) ?? '');
-  const actualOff = date => date>=first ? pattern[cycleDay(date)] || pendingRestOn(person,isoDate(date)) || holidayClosed(isoDate(date)) || pharmacistHolidayOff(person,isoDate(date)) : previous(date) !== 'T';
+  const actualOff = date => date>=first ? pattern[cycleDay(date)] || scheduledRestOn(person,date) || pendingRestOn(person,isoDate(date)) || holidayClosed(isoDate(date)) || pharmacistHolidayOff(person,isoDate(date)) : previous(date) !== 'T';
   const extraHoliday = date => date>=first
     ? holidayClosed(isoDate(date)) && !regularOff(date)
     : previous(date)==='FH';
