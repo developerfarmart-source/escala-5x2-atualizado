@@ -2714,7 +2714,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:54},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:55},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2795,8 +2795,9 @@ async function generate() {
   }
   if (generated) backToTop();
 }
+let generationDiagnostic = '';
 function reportGenerationStage(stage) {
-  if (typeof document==='undefined' && typeof self.postMessage==='function') self.postMessage({progress:stage});
+  if (typeof document==='undefined' && typeof self.postMessage==='function') self.postMessage({progress:stage,diagnostic:generationDiagnostic});
 }
 function computeSchedule(schedule) {
   if (generalServicesOnly(schedule.people)) {
@@ -2827,11 +2828,17 @@ function computeSchedule(schedule) {
   function trySchedule() {
     reportGenerationStage("Distribuindo folgas (ciclo de "+(CYCLE/7)+" semanas)");
     if (weeklyClerkRepair) {
-      try {
-        prepareSchedule({...schedule,weeklyClerkRepair:true});
-        return;
-      } catch (weeklyError) {
-        reportGenerationStage("Revendo a distribuição de folgas: "+weeklyError.message);
+      // Try both opening-rest capacities. On the strict dates the final
+      // redistribution must still meet two opening and two closing clerks.
+      for (const allowClerkCoverRest of [false,true]) {
+        try {
+          reportGenerationStage("Redistribuindo folgas semanais dos balconistas");
+          prepareSchedule({...schedule,weeklyClerkRepair:true,allowClerkCoverRest});
+          return;
+        } catch (weeklyError) {
+          generationDiagnostic = weeklyError.message;
+          reportGenerationStage("Revendo a distribuição semanal");
+        }
       }
     }
     try {
@@ -2861,13 +2868,13 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=santa-quiteria-v3');
-    let stage='Preparando a escala';
+    const worker = new Worker('schedule.js?v=santa-quiteria-v4');
+    let stage='Preparando a escala',diagnostic='';
     const title=byId('schedule-loading-title');
     title.textContent='Gerando escala…';
     const deadline=setTimeout(()=>{
       finish();
-      reject(Error('O gerador atingiu o limite de 45 segundos sem encontrar uma escala válida. Confira as quantidades exigidas, o histórico e as folgas fixas ou reduza o período. Nenhuma regra foi ignorada. Etapa: '+stage+'.'));
+      reject(Error('O gerador atingiu o limite de 45 segundos sem encontrar uma escala válida. Confira as quantidades exigidas, o histórico e as folgas fixas ou reduza o período. Nenhuma regra foi ignorada. Etapa: '+stage+'.'+(diagnostic?' Conflito na tentativa semanal: '+diagnostic:'')));
     },45000);
     function finish() {
       clearTimeout(deadline);
@@ -2880,7 +2887,7 @@ function computeInWorker(schedule,settings,prior,cancel) {
       resolve(null);
     };
     worker.onmessage = ({data}) => {
-      if (data.progress) { stage=data.progress; title.textContent=stage; return; }
+      if (data.progress) { stage=data.progress; diagnostic=data.diagnostic || diagnostic; title.textContent=stage; return; }
       finish();
       if (data.error) {
         reject(data.cashCoverage ? new CashCoverageError(data.error) : Error(data.error));
