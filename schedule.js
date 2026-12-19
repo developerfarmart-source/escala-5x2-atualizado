@@ -1648,7 +1648,7 @@ function enforceRoleCoverage(people,available,groups,dates,role,mode,allowShorta
     .filter(tolerance => tolerance!==0 || sundayWork>=strictSundays.reduce((sum,{date}) => sum+sundayClerkCounts(date)[0],0));
   // Try the short list at all allowed coverage levels before the full search
   // when scheduled rests have introduced an exception to Sunday rotation.
-  const attempts = tolerances.flatMap(tolerance => [shortlist,options].map(patterns => ({patterns,tolerance})));
+  const attempts = [shortlist,options].flatMap(patterns => tolerances.map(tolerance => ({patterns,tolerance})));
   for (const {patterns,tolerance} of attempts) {
     if (place(0,tolerance,patterns)) return;
     failed.clear();
@@ -1918,6 +1918,7 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
 
   for (const group of groups) {
     const {label,members,limit}=group;
+    if (members.length) reportGenerationStage('Distribuindo folgas: '+label);
     const datedClerks=Boolean(group.shift && limit===2 && dates.length &&
       (people.some(person=>person.role==='Balconista' && Object.keys(person.shiftOverrides ?? {}).length) ||
         members.some(person=>person.fixedOffDays?.length && person.markedOff?.size)));
@@ -1975,10 +1976,14 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
         );
       });
     }
-    const options = order.map(person => [...available.get(person)].sort((a,b) =>
-      sundayChanges(person,a)-sundayChanges(person,b) ||
-      (mode === 'rotate' ? (cashBackups && label === 'Caixa' ? -1 : 1)*(Number(alternatesSundays(b))-Number(alternatesSundays(a))) : 0) || adjacentRestDays(a)-adjacentRestDays(b) || repeatedRestDays(a)-repeatedRestDays(b) || cost(a)-cost(b)
-    ));
+    // Score once per pattern instead of recalculating each score on every sort comparison.
+    const options = order.map(person => available.get(person).map(pattern => ({
+      pattern,score:[sundayChanges(person,pattern),
+        mode==='rotate' ? (cashBackups && label==='Caixa' ? 1 : -1)*Number(alternatesSundays(pattern)) : 0,
+        adjacentRestDays(pattern),repeatedRestDays(pattern),cost(pattern)]
+    })).sort((a,b) => a.score[0]-b.score[0] || a.score[1]-b.score[1] ||
+      a.score[2]-b.score[2] || a.score[3]-b.score[3] || a.score[4]-b.score[4])
+      .map(entry => entry.pattern));
     const used = Array(datedClerks ? dates.length : CYCLE).fill(0);
     const actualMask=(person,pattern)=>datedClerks ? dates.map(day=>datedDraftRest(person,pattern,day.date)) : pattern;
     const dateCapacities=datedClerks ? dates.map(day=>reducedClerkCountForDate(day.date)
@@ -2122,7 +2127,9 @@ function allocate(people, mode, dates = [], allowTwo = false, allowShortage = fa
         ? available.get(person).filter(alternatesSundays)
         : available.get(person)
   ]));
+  reportGenerationStage("Equilibrando folgas");
   balanceDaysOff(people,balancedOptions,groups,dates,mode);
+  reportGenerationStage("Verificando cobertura de balcão e WhatsApp");
   // Weekly repair evaluates the actual balcony count after assigning cashier relief.
   if (!(mode==='rotate' && (clerkRecommendations.sunday==='2-2' || reducedRestChoices.length) &&
       people.some(person => person.role==='Balconista' && coversRole(person,'Caixa')))) {
@@ -2702,7 +2709,7 @@ function readGenerationInput() {
     clerkRecommendations};
   const prior = importedRange ? {start:importedRange.start,end:importedRange.end} : null;
   const schedule = {start,end,mode,people,allowTwoCash,cashRelief:cashReliefEnabled(people)};
-  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:51},(_,value) =>
+  const fingerprint = JSON.stringify({schedule,settings,prior,shiftHoursVersion:2,staffingVersion:52},(_,value) =>
     value instanceof Set ? [...value].sort() : value);
   return {schedule,settings,prior,fingerprint};
 }
@@ -2783,6 +2790,9 @@ async function generate() {
   }
   if (generated) backToTop();
 }
+function reportGenerationStage(stage) {
+  if (typeof document==='undefined' && typeof self.postMessage==='function') self.postMessage({progress:stage});
+}
 function computeSchedule(schedule) {
   if (generalServicesOnly(schedule.people)) {
     schedule.people = schedule.people.map(person => ({...person,reliefRole:'',roleOverrides:undefined}));
@@ -2800,6 +2810,7 @@ function computeSchedule(schedule) {
     person.role==='Balconista' && person.shift===shifts[2]) &&
     openingClerkCount>=2 && openingClerkCount<4;
   function trySchedule() {
+    reportGenerationStage("Distribuindo folgas (ciclo de "+(CYCLE/7)+" semanas)");
     try {
       prepareSchedule(schedule);
     } catch (error) {
@@ -2827,10 +2838,13 @@ function computeSchedule(schedule) {
 }
 function computeInWorker(schedule,settings,prior,cancel) {
   return new Promise((resolve,reject) => {
-    const worker = new Worker('schedule.js?v=balconistas-3-3-v2');
+    const worker = new Worker('schedule.js?v=santa-quiteria-v1');
+    let stage='Preparando a escala';
+    const title=byId('schedule-loading-title');
+    title.textContent='Gerando escala…';
     const deadline=setTimeout(()=>{
       finish();
-      reject(Error('O gerador atingiu o limite de 45 segundos sem encontrar uma escala válida. Confira as quantidades exigidas, o histórico e as folgas fixas ou reduza o período. Nenhuma regra foi ignorada.'));
+      reject(Error('O gerador atingiu o limite de 45 segundos sem encontrar uma escala válida. Confira as quantidades exigidas, o histórico e as folgas fixas ou reduza o período. Nenhuma regra foi ignorada. Etapa: '+stage+'.'));
     },45000);
     function finish() {
       clearTimeout(deadline);
@@ -2843,6 +2857,7 @@ function computeInWorker(schedule,settings,prior,cancel) {
       resolve(null);
     };
     worker.onmessage = ({data}) => {
+      if (data.progress) { stage=data.progress; title.textContent=stage; return; }
       finish();
       if (data.error) {
         reject(data.cashCoverage ? new CashCoverageError(data.error) : Error(data.error));
@@ -3065,6 +3080,7 @@ function prepareSchedule(schedule) {
   }
   while (true) {
     for (const person of people) person.compensations = new Map();
+    reportGenerationStage("Ajustando folgas e feriados");
     applyWeeklyHolidayRules(regularSchedule,repairWeeks,reservedRest);
     repairIndependentDelivery(regularSchedule);
     planCompensations(regularSchedule);
@@ -3319,6 +3335,7 @@ function applyWeeklyHolidayRules(schedule,repairWeeks,reservedRest) {
   const holidayPairs = consecutiveOpenHolidayPairs(dates);
   const restTeam = limitedRestTeam(people);
   for (const sunday of [...affectedWeeks].sort((a,b) => a-b)) {
+    reportGenerationStage("Ajustando semana de "+formatDate(isoDate(sunday),true));
     const repair = repairWeeks.has(sunday);
     const days = Array.from({length:7},(_,i) => sunday+i*DAY);
     const saturday = days[6];
